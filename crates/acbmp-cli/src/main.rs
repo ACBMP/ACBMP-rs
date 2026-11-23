@@ -107,6 +107,16 @@ enum Cmd {
         #[arg(long)]
         obj: Option<PathBuf>,
     },
+    /// Export what a headless bot needs (player spawns, the joined nav
+    /// graph) as JSON
+    Botmap {
+        forge: PathBuf,
+        #[arg(long, env = "ACBMP_SCHEMAS")]
+        schemas: PathBuf,
+        /// Output file (JSON)
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// List the generated Escort VIP ways (start, length, checkpoints)
     Ways {
         forge: PathBuf,
@@ -446,6 +456,7 @@ fn main() -> anyhow::Result<()> {
         Cmd::Cloth { forge, schemas, character: Some(ch), .. } => cloth_capsules(forge, &ch, schemas)?,
         Cmd::Cloth { forge, name, schemas, character: None } => cloth(forge, &name, schemas)?,
         Cmd::Navmesh { forge, schemas, obj } => navmesh(forge, schemas, obj)?,
+        Cmd::Botmap { forge, schemas, out } => botmap(forge, schemas, out)?,
         Cmd::Ways { forge, schemas, points, hunters } => ways(forge, schemas, points, hunters)?,
         Cmd::Guidance { forge, schemas, obj } => guidance(forge, schemas, obj)?,
         Cmd::Posebounds { forge, builder, clip, schemas, exe, t } => posebounds(forge, &builder, &clip, schemas, exe, t)?,
@@ -942,6 +953,41 @@ fn ways(forge: PathBuf, schemas: PathBuf, points: bool, hunters: u32) -> anyhow:
             }
         }
     }
+    Ok(())
+}
+
+/// Spawns (entity uid, SpawnType, TeamIndex, position in m, yaw) and the
+/// nav graph (vertices in m, triangles, per-triangle links with crossing
+/// points) for acb-bot.
+fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> {
+    let schema = load_schema(&schemas)?;
+    let archive = acb_world::Archive::open(&forge, &schema)?;
+    let r = |x: f32| (x * 100.0).round() / 100.0;
+    let spawns: Vec<_> = archive
+        .player_spawns()
+        .iter()
+        .map(|s| {
+            let m = glam::Mat4::from_cols_array(&s.matrix);
+            let (p, f) = (m.w_axis, m.y_axis);
+            serde_json::json!({"entity": s.entity, "kind": s.kind, "team": s.team,
+                "pos": [r(p.x), r(p.y), r(p.z)], "yaw": r((-f.x).atan2(f.y))})
+        })
+        .collect();
+    let g = archive.nav_graph();
+    let links: Vec<Vec<serde_json::Value>> = g
+        .links
+        .iter()
+        .map(|l| l.iter().map(|(t, p)| serde_json::json!([t, r(p[0]), r(p[1]), r(p[2])])).collect())
+        .collect();
+    let doc = serde_json::json!({
+        "map": forge.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default(),
+        "spawns": spawns,
+        "vertices": g.vertices.iter().map(|v| [r(v[0]), r(v[1]), r(v[2])]).collect::<Vec<_>>(),
+        "triangles": g.triangles,
+        "links": links,
+    });
+    std::fs::write(&out, serde_json::to_vec(&doc)?)?;
+    println!("{}: {} spawns, {} nav triangles -> {}", forge.display(), spawns.len(), g.triangles.len(), out.display());
     Ok(())
 }
 
