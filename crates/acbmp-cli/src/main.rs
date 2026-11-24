@@ -979,15 +979,40 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
         .iter()
         .map(|l| l.iter().map(|(t, p)| serde_json::json!([t, r(p[0]), r(p[1]), r(p[2])])).collect())
         .collect();
+    // Ledges for climbing: guidance edges with a walkable face on top and a wall
+    // face below (the filter of acb-game `Ground`: no poles, no undersides, none
+    // whose collider is inactive in the data). Row = [ax, ay, az, bx, by, bz, wx, wy],
+    // w = outward horizontal unit normal of the wall.
+    let inactive: std::collections::HashSet<u32> =
+        archive.colliders().iter().filter(|c| !c.active && c.guidance != 0).map(|c| c.guidance).collect();
+    let ledges: Vec<[f32; 8]> = archive
+        .guidance_edges()
+        .iter()
+        .filter(|e| e.sub_type != 4 && !inactive.contains(&e.system))
+        .filter(|e| e.normals.iter().any(|n| n[2] > 0.7) && !e.normals.iter().any(|n| n[2] < -0.5))
+        .filter_map(|e| {
+            let w = e.normals.iter().map(|n| glam::Vec3::from(*n)).find(|n| n.z.abs() < 0.5 && n.truncate().length() > 0.5)?;
+            let w = w.truncate().normalize();
+            Some([r(e.a[0]), r(e.a[1]), r(e.a[2]), r(e.b[0]), r(e.b[1]), r(e.b[2]), r(w.x), r(w.y)])
+        })
+        .collect();
     let doc = serde_json::json!({
         "map": forge.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default(),
         "spawns": spawns,
         "vertices": g.vertices.iter().map(|v| [r(v[0]), r(v[1]), r(v[2])]).collect::<Vec<_>>(),
         "triangles": g.triangles,
         "links": links,
+        "ledges": ledges,
     });
     std::fs::write(&out, serde_json::to_vec(&doc)?)?;
-    println!("{}: {} spawns, {} nav triangles -> {}", forge.display(), spawns.len(), g.triangles.len(), out.display());
+    println!(
+        "{}: {} spawns, {} nav triangles, {} ledges -> {}",
+        forge.display(),
+        spawns.len(),
+        g.triangles.len(),
+        ledges.len(),
+        out.display()
+    );
     Ok(())
 }
 
