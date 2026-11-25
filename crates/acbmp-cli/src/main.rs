@@ -981,7 +981,17 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
     // w = outward horizontal unit normal of the wall.
     let inactive: std::collections::HashSet<u32> =
         archive.colliders().iter().filter(|c| !c.active && c.guidance != 0).map(|c| c.guidance).collect();
-    let ledges: Vec<[f32; 8]> = archive
+    // Extra columns for jumping onto a ledge (retail FootHold): the edge's sub type,
+    // the entity of the collider holding its guidance system, and a, b in that
+    // collider's own frame. Row = [ax, ay, az, bx, by, bz, wx, wy, sub, entity,
+    // lax, lay, laz, lbx, lby, lbz].
+    let owner: HashMap<u32, (u32, glam::Mat4)> = archive
+        .colliders()
+        .iter()
+        .filter(|c| c.guidance != 0)
+        .map(|c| (c.guidance, (c.entity, glam::Mat4::from_cols_array(&c.matrix).inverse())))
+        .collect();
+    let ledges: Vec<[f64; 16]> = archive
         .guidance_edges()
         .iter()
         .filter(|e| e.sub_type != 4 && !inactive.contains(&e.system))
@@ -989,7 +999,11 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
         .filter_map(|e| {
             let w = e.normals.iter().map(|n| glam::Vec3::from(*n)).find(|n| n.z.abs() < 0.5 && n.truncate().length() > 0.5)?;
             let w = w.truncate().normalize();
-            Some([r(e.a[0]), r(e.a[1]), r(e.a[2]), r(e.b[0]), r(e.b[1]), r(e.b[2]), r(w.x), r(w.y)])
+            let (ent, inv) = owner.get(&e.system).copied().unwrap_or((0, glam::Mat4::IDENTITY));
+            let (la, lb) = (inv.transform_point3(e.a.into()), inv.transform_point3(e.b.into()));
+            let r = |x: f32| r(x) as f64;
+            Some([r(e.a[0]), r(e.a[1]), r(e.a[2]), r(e.b[0]), r(e.b[1]), r(e.b[2]), r(w.x), r(w.y),
+                  e.sub_type as f64, ent as f64, r(la.x), r(la.y), r(la.z), r(lb.x), r(lb.y), r(lb.z)])
         })
         .collect();
     // The MP maps' navmeshes ignore many solid props (crates, market blocks):
@@ -999,6 +1013,7 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
     let solid = botsolid::Solid::new(&archive);
     let cut = solid.cut_links(&mut g);
     let tops = solid.add_tops(&mut g, &ledges);
+    let jumps = solid.jumps(&g, &ledges);
     let links: Vec<Vec<serde_json::Value>> = g
         .links
         .iter()
@@ -1012,16 +1027,18 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
         "navmesh_triangles": navmesh_tris,
         "links": links,
         "ledges": ledges,
+        "jumps": jumps,
     });
     std::fs::write(&out, serde_json::to_vec(&doc)?)?;
     println!(
-        "{}: {} spawns, {} nav triangles (+{} collision tops), {} links cut by walls, {} ledges -> {}",
+        "{}: {} spawns, {} nav triangles (+{} collision tops), {} links cut by walls, {} ledges, {} jumps -> {}",
         forge.display(),
         spawns.len(),
         navmesh_tris,
         tops,
         cut,
         ledges.len(),
+        jumps.len(),
         out.display()
     );
     Ok(())

@@ -147,7 +147,7 @@ impl Solid {
     /// Adds the walkable collision faces reachable from just behind a ledge's
     /// lip (flooding over shared edges) that have headroom and no navmesh at
     /// their height, as nav triangles linked to each other. Returns how many.
-    pub fn add_tops(&self, g: &mut NavGraph, ledges: &[[f32; 8]]) -> usize {
+    pub fn add_tops(&self, g: &mut NavGraph, ledges: &[[f64; 16]]) -> usize {
         // navmesh coverage, to skip faces it already has
         let mut nav_grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         let nav_tri = |i: usize| g.triangles[i].map(|k| Vec3::from(g.vertices[k as usize]));
@@ -188,6 +188,7 @@ impl Solid {
         let mut state: HashMap<u32, bool> = HashMap::new();
         let mut stack = Vec::new();
         for l in ledges {
+            let l = l.map(|x| x as f32);
             let (a, b, w) = (Vec3::new(l[0], l[1], l[2]), Vec3::new(l[3], l[4], l[5]), Vec3::new(l[6], l[7], 0.0));
             let n = ((b - a).truncate().length() / SEED_STEP).round().max(1.0) as usize;
             for k in 0..n {
@@ -272,6 +273,151 @@ impl Solid {
             g.links[ts[1] as usize].push((ts[0], mid));
         }
         g.triangles.len() - before
+    }
+}
+
+/// Point lookups on a nav graph (its triangles' heights at x, y).
+struct NavIndex<'a> {
+    g: &'a NavGraph,
+    grid: HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl<'a> NavIndex<'a> {
+    fn new(g: &'a NavGraph) -> Self {
+        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for i in 0..g.triangles.len() {
+            let p = Self::tri_of(g, i);
+            for k in cells(p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2])) {
+                grid.entry(k).or_default().push(i);
+            }
+        }
+        NavIndex { g, grid }
+    }
+
+    fn tri_of(g: &NavGraph, i: usize) -> [Vec3; 3] {
+        g.triangles[i].map(|k| Vec3::from(g.vertices[k as usize]))
+    }
+
+    /// Is there nav ground under p within tol of its height?
+    fn on(&self, p: Vec3, tol: f32) -> bool {
+        self.grid
+            .get(&cell(p.x, p.y))
+            .into_iter()
+            .flatten()
+            .any(|&i| z_on(Self::tri_of(self.g, i), p.x, p.y).is_some_and(|z| (z - p.z).abs() < tol))
+    }
+}
+
+// Gap jumps between ledges (retail JumpToTarget onto a guidance edge, 2022 captures:
+// lip to lip 3.4-8.9 m, level or down; apex about 0.6 m, so g 12.5 m/s^2 and v0z 3.87).
+const JUMP_MIN: f32 = 2.5;
+const JUMP_MAX: f32 = 7.0;
+const JUMP_UP: f32 = 0.5;
+const JUMP_DOWN: f32 = 4.0;
+const JUMP_COS: f32 = 0.82; // both lips within 35 degrees of the jump direction
+const TAKEOFF_IN: f32 = 0.3;
+const GAP_DEPTH: f32 = 1.5;
+pub const JUMP_G: f32 = 12.5;
+pub const JUMP_VZ: f32 = 3.87;
+
+/// Air time of a jump that lands dz above its take-off.
+pub fn jump_time(dz: f32) -> f32 {
+    (JUMP_VZ + (JUMP_VZ * JUMP_VZ + 2.0 * JUMP_G * (-dz).max(-0.55)).max(0.0).sqrt()) / JUMP_G
+}
+
+impl Solid {
+    /// Jump links from just behind a ledge's lip across a gap onto another ledge's lip.
+    /// Row = [take-off x, y, z, landing x, y, z (on the far lip), take-off wall wx, wy,
+    /// landing wall wx, wy, landing ledge entity, landing point in that entity's frame].
+    pub fn jumps(&self, g: &NavGraph, ledges: &[[f64; 16]]) -> Vec<[f64; 14]> {
+        let nav = NavIndex::new(g);
+        // ledge samples every 0.5 m: (point, wall, ledge index, t)
+        let mut samples: Vec<(Vec3, Vec3, usize, f32)> = Vec::new();
+        let mut sgrid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (li, l) in ledges.iter().enumerate() {
+            let l32 = l.map(|x| x as f32);
+            let (a, b) = (Vec3::new(l32[0], l32[1], l32[2]), Vec3::new(l32[3], l32[4], l32[5]));
+            let w = Vec3::new(l32[6], l32[7], 0.0);
+            let n = ((b - a).truncate().length() / 0.5).round().max(1.0) as usize;
+            for k in 0..n {
+                let t = (k as f32 + 0.5) / n as f32;
+                let p = a + (b - a) * t;
+                // walkable just behind the lip (take-off or landing top)
+                if !nav.on(p - w * TAKEOFF_IN, 0.3) {
+                    continue;
+                }
+                sgrid.entry(cell(p.x, p.y)).or_default().push(samples.len());
+                samples.push((p, w, li, t));
+            }
+        }
+        let r = |x: f32| ((x * 100.0).round() / 100.0) as f64;
+        let mut out = Vec::new();
+        let mut last: Option<(usize, Vec3)> = None;
+        for &(pa, wa, la, _) in &samples {
+            // one link per metre of take-off ledge
+            if let Some((l, p)) = last {
+                if l == la && p.distance(pa) < 1.0 {
+                    continue;
+                }
+            }
+            let reach = (JUMP_MAX / CELL).ceil() as i32;
+            let c = cell(pa.x, pa.y);
+            let mut best: Option<(f32, usize)> = None;
+            for dx in -reach..=reach {
+                for dy in -reach..=reach {
+                    for &si in sgrid.get(&(c.0 + dx, c.1 + dy)).into_iter().flatten() {
+                        let (pb, wb, lb, _) = samples[si];
+                        if lb == la {
+                            continue;
+                        }
+                        let d = (pb - pa).truncate();
+                        let (h, dz) = (d.length(), pb.z - pa.z);
+                        if !(JUMP_MIN..=JUMP_MAX).contains(&h) || !(-JUMP_DOWN..=JUMP_UP).contains(&dz) {
+                            continue;
+                        }
+                        let u = d / h;
+                        if u.dot(wa.truncate()) < JUMP_COS || -u.dot(wb.truncate()) < JUMP_COS {
+                            continue;
+                        }
+                        let score = h - 2.0 * u.dot(wa.truncate());
+                        if best.is_none_or(|(s, _)| score < s) && self.jump_clear(pa - wa * TAKEOFF_IN, pb) {
+                            best = Some((score, si));
+                        }
+                    }
+                }
+            }
+            let Some((_, si)) = best else { continue };
+            last = Some((la, pa));
+            let (pb, wb, lb, t) = samples[si];
+            let l = &ledges[lb];
+            let local = [10, 11, 12].map(|k| l[k] + (l[k + 3] - l[k]) * t as f64);
+            let to = pa - wa * TAKEOFF_IN;
+            out.push([r(to.x), r(to.y), r(to.z), r(pb.x), r(pb.y), r(pb.z), r(wa.x), r(wa.y), r(wb.x), r(wb.y),
+                      l[9], (local[0] * 100.0).round() / 100.0, (local[1] * 100.0).round() / 100.0,
+                      (local[2] * 100.0).round() / 100.0]);
+        }
+        out
+    }
+
+    /// A real gap under the middle of the jump, and nothing solid in the way of the
+    /// body along the arc.
+    fn jump_clear(&self, from: Vec3, to: Vec3) -> bool {
+        let mid = (from + to) / 2.0;
+        let floor = from.z.min(to.z);
+        if self.blocked(Vec3::new(mid.x, mid.y, floor - 0.3), Vec3::new(mid.x, mid.y, floor - GAP_DEPTH), |_| true) {
+            return false;
+        }
+        let air = jump_time(to.z - from.z);
+        let at = |s: f32| {
+            let t = s * air;
+            let p = from + (to - from) * s;
+            Vec3::new(p.x, p.y, from.z + JUMP_VZ * t - JUMP_G * t * t / 2.0)
+        };
+        let steps = 10;
+        (2..steps - 1).all(|k| {
+            let (a, b) = (at(k as f32 / steps as f32), at((k + 1) as f32 / steps as f32));
+            [0.5, 1.4].iter().all(|&h| !self.blocked(a + Vec3::Z * h, b + Vec3::Z * h, |_| true))
+        })
     }
 }
 
