@@ -5,6 +5,7 @@ use std::time::Instant;
 use anvil_forge::{DataFile, Forge};
 use clap::{Parser, Subcommand};
 
+mod botsolid;
 mod gltf;
 
 #[derive(Parser)]
@@ -973,12 +974,7 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
                 "pos": [r(p.x), r(p.y), r(p.z)], "yaw": r((-f.x).atan2(f.y))})
         })
         .collect();
-    let g = archive.nav_graph();
-    let links: Vec<Vec<serde_json::Value>> = g
-        .links
-        .iter()
-        .map(|l| l.iter().map(|(t, p)| serde_json::json!([t, r(p[0]), r(p[1]), r(p[2])])).collect())
-        .collect();
+    let mut g = archive.nav_graph();
     // Ledges for climbing: guidance edges with a walkable face on top and a wall
     // face below (the filter of acb-game `Ground`: no poles, no undersides, none
     // whose collider is inactive in the data). Row = [ax, ay, az, bx, by, bz, wx, wy],
@@ -996,20 +992,35 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
             Some([r(e.a[0]), r(e.a[1]), r(e.a[2]), r(e.b[0]), r(e.b[1]), r(e.b[2]), r(w.x), r(w.y)])
         })
         .collect();
+    // The MP maps' navmeshes ignore many solid props (crates, market blocks):
+    // cut links that run through collision walls, and add the walkable collision
+    // tops behind ledges that no navmesh covers, so the bot can climb onto them.
+    let navmesh_tris = g.triangles.len();
+    let solid = botsolid::Solid::new(&archive);
+    let cut = solid.cut_links(&mut g);
+    let tops = solid.add_tops(&mut g, &ledges);
+    let links: Vec<Vec<serde_json::Value>> = g
+        .links
+        .iter()
+        .map(|l| l.iter().map(|(t, p)| serde_json::json!([t, r(p[0]), r(p[1]), r(p[2])])).collect())
+        .collect();
     let doc = serde_json::json!({
         "map": forge.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default(),
         "spawns": spawns,
         "vertices": g.vertices.iter().map(|v| [r(v[0]), r(v[1]), r(v[2])]).collect::<Vec<_>>(),
         "triangles": g.triangles,
+        "navmesh_triangles": navmesh_tris,
         "links": links,
         "ledges": ledges,
     });
     std::fs::write(&out, serde_json::to_vec(&doc)?)?;
     println!(
-        "{}: {} spawns, {} nav triangles, {} ledges -> {}",
+        "{}: {} spawns, {} nav triangles (+{} collision tops), {} links cut by walls, {} ledges -> {}",
         forge.display(),
         spawns.len(),
-        g.triangles.len(),
+        navmesh_tris,
+        tops,
+        cut,
         ledges.len(),
         out.display()
     );
