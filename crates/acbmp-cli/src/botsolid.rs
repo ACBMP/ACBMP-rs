@@ -508,6 +508,67 @@ impl Solid {
     }
 }
 
+// Lifts (`ElevatorComponent`, chase breaker type 2). Retail ride (2022 captures, San Marco
+// GEN_Elevator_16_01A_003): the rider stands on the lift's start point on its base, rises,
+// and steps out 2.35 m along the lift's facing onto the roof, 16.36 m above the start
+// point's floor for a 16 m lift.
+const LIFT_EXIT_OUT: [f32; 4] = [2.35, 2.0, 2.8, 1.6];
+const LIFT_EXIT_UP: f32 = 0.36;
+const LIFT_APPROACH: [f32; 4] = [0.0, 0.9, 1.3, 1.8];
+
+impl Solid {
+    /// Height of the highest walkable solid face under (x, y) between zmin and zmax.
+    fn floor(&self, x: f32, y: f32, zmin: f32, zmax: f32) -> Option<f32> {
+        self.grid
+            .get(&cell(x, y))
+            .into_iter()
+            .flatten()
+            .filter(|&&i| self.n[i as usize].z > UP_NZ)
+            .filter_map(|&i| z_on(self.tri(i), x, y))
+            .filter(|z| (zmin..=zmax).contains(z))
+            .reduce(f32::max)
+    }
+
+    /// Lift rows: [entity, start x, y, base z (the floor the rider stands on), approach x,
+    /// y, z (nav ground to walk to), facing x, y, rise, landing x, y, z (nav on the roof)].
+    pub fn lifts(&self, g: &NavGraph, lifts: &[acb_world::Lift], ledges: &[[f64; 16]]) -> Vec<[f64; 13]> {
+        let nav = NavIndex::new(g);
+        let r = |x: f32| ((x * 100.0).round() / 100.0) as f64;
+        let mut out = Vec::new();
+        for l in lifts {
+            let start = Vec3::from(acb_world::collision::xform(&l.matrix, l.assassin_offset));
+            let origin = Vec3::new(l.matrix[12], l.matrix[13], l.matrix[14]);
+            let f = (origin - start).truncate();
+            if f.length() < 0.1 {
+                continue;
+            }
+            let f = f.normalize().extend(0.0);
+            // the lift's base top: its own ledges just above the start point (San Marco 0.96 m)
+            let base = ledges
+                .iter()
+                .filter(|e| e[9] as u32 == l.entity)
+                .map(|e| e[2].max(e[5]) as f32)
+                .filter(|z| (start.z + 0.3..=start.z + 1.5).contains(z))
+                .reduce(f32::max)
+                .or_else(|| self.floor(start.x, start.y, start.z - 0.2, start.z + 1.5))
+                .unwrap_or(start.z);
+            let approach = LIFT_APPROACH.iter().find_map(|&d| {
+                let q = start - f * d;
+                nav.below(q.x, q.y, base + 0.3, start.z - 0.5).map(|z| Vec3::new(q.x, q.y, z))
+            });
+            let top = start.z + l.rise() + LIFT_EXIT_UP;
+            let landing = LIFT_EXIT_OUT.iter().find_map(|&d| {
+                let q = start + f * d;
+                nav.below(q.x, q.y, top + 1.0, top - 1.5).map(|z| Vec3::new(q.x, q.y, z))
+            });
+            let (Some(a), Some(b)) = (approach, landing) else { continue };
+            out.push([l.entity as f64, r(start.x), r(start.y), r(base), r(a.x), r(a.y), r(a.z), r(f.x), r(f.y),
+                      l.rise() as f64, r(b.x), r(b.y), r(b.z)]);
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
