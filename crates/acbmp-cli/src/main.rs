@@ -1014,6 +1014,7 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
     let cut = solid.cut_links(&mut g);
     let tops = solid.add_tops(&mut g, &ledges);
     let jumps = solid.jumps(&g, &ledges);
+    let downs = solid.downs(&g, &ledges);
     let links: Vec<Vec<serde_json::Value>> = g
         .links
         .iter()
@@ -1028,10 +1029,11 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
         "links": links,
         "ledges": ledges,
         "jumps": jumps,
+        "downs": downs,
     });
     std::fs::write(&out, serde_json::to_vec(&doc)?)?;
     println!(
-        "{}: {} spawns, {} nav triangles (+{} collision tops), {} links cut by walls, {} ledges, {} jumps -> {}",
+        "{}: {} spawns, {} nav triangles (+{} collision tops), {} links cut by walls, {} ledges, {} jumps, {} jump-downs -> {}",
         forge.display(),
         spawns.len(),
         navmesh_tris,
@@ -1039,6 +1041,7 @@ fn botmap(forge: PathBuf, schemas: PathBuf, out: PathBuf) -> anyhow::Result<()> 
         cut,
         ledges.len(),
         jumps.len(),
+        downs.len(),
         out.display()
     );
     Ok(())

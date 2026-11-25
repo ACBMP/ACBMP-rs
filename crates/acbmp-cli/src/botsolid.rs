@@ -306,6 +306,17 @@ impl<'a> NavIndex<'a> {
             .flatten()
             .any(|&i| z_on(Self::tri_of(self.g, i), p.x, p.y).is_some_and(|z| (z - p.z).abs() < tol))
     }
+
+    /// Height of the highest nav ground under (x, y) between zmin and zmax.
+    fn below(&self, x: f32, y: f32, zmax: f32, zmin: f32) -> Option<f32> {
+        self.grid
+            .get(&cell(x, y))
+            .into_iter()
+            .flatten()
+            .filter_map(|&i| z_on(Self::tri_of(self.g, i), x, y))
+            .filter(|z| (zmin..=zmax).contains(z))
+            .reduce(f32::max)
+    }
 }
 
 // Gap jumps between ledges (retail JumpToTarget onto a guidance edge, 2022 captures:
@@ -421,6 +432,82 @@ impl Solid {
     }
 }
 
+// Jumps down from just behind a ledge's lip onto the ground or a lower roof (retail
+// JumpToTarget with an untargeted FootHold, 2022 captures: 132 of them, 7.5-10 m out
+// (most about 9), 1-5 m down, arc with g 10 m/s^2 and v0z 3.14, apex about 0.5 m).
+const DOWN_OUT: [f32; 5] = [9.0, 8.0, 10.0, 7.5, 6.5];
+const DOWN_TURN: [f32; 3] = [0.0, 0.35, -0.35]; // radians off the wall's outward normal
+const DOWN_MIN: f32 = 0.8;
+const DOWN_MAX: f32 = 5.0; // retail hurt landings start at 5.25 m
+pub const DOWN_G: f32 = 10.0;
+pub const DOWN_VZ: f32 = 3.14;
+
+/// Air time of a jump down that lands dz (< 0) below its take-off.
+pub fn down_time(dz: f32) -> f32 {
+    (DOWN_VZ + (DOWN_VZ * DOWN_VZ - 2.0 * DOWN_G * dz.min(0.0)).sqrt()) / DOWN_G
+}
+
+impl Solid {
+    /// Jump-down links: [take-off x, y, z (0.3 m behind a lip), landing x, y, z, wall wx, wy].
+    /// One per metre of ledge, landing on nav ground 6.5-10 m out with a clear arc.
+    pub fn downs(&self, g: &NavGraph, ledges: &[[f64; 16]]) -> Vec<[f64; 8]> {
+        let nav = NavIndex::new(g);
+        let r = |x: f32| ((x * 100.0).round() / 100.0) as f64;
+        let mut out = Vec::new();
+        for l in ledges {
+            let l32 = l.map(|x| x as f32);
+            let (a, b) = (Vec3::new(l32[0], l32[1], l32[2]), Vec3::new(l32[3], l32[4], l32[5]));
+            let w = Vec3::new(l32[6], l32[7], 0.0);
+            let len = (b - a).truncate().length();
+            if len < 0.6 {
+                continue;
+            }
+            let n = len.round().max(1.0) as usize;
+            for k in 0..n {
+                let p = a + (b - a) * ((k as f32 + 0.5) / n as f32);
+                let from = p - w * TAKEOFF_IN;
+                if !nav.on(from, 0.3) {
+                    continue;
+                }
+                let found = DOWN_TURN.iter().find_map(|&turn| {
+                    let (s, c) = turn.sin_cos();
+                    let u = Vec3::new(w.x * c - w.y * s, w.x * s + w.y * c, 0.0);
+                    DOWN_OUT.iter().find_map(|&d| {
+                        let q = from + u * d;
+                        let z = nav.below(q.x, q.y, from.z - DOWN_MIN, from.z - DOWN_MAX)?;
+                        let to = Vec3::new(q.x, q.y, z);
+                        // room to land: ground around the landing at its height
+                        let room = [u, -u, Vec3::new(-u.y, u.x, 0.0), Vec3::new(u.y, -u.x, 0.0)]
+                            .iter()
+                            .all(|&e| nav.on(to + e * 0.6, 0.3));
+                        (room && self.down_clear(from, to)).then_some(to)
+                    })
+                });
+                if let Some(to) = found {
+                    out.push([r(from.x), r(from.y), r(from.z), r(to.x), r(to.y), r(to.z), r(w.x), r(w.y)]);
+                }
+            }
+        }
+        out
+    }
+
+    /// Nothing solid in the way of the body along a jump-down's arc.
+    fn down_clear(&self, from: Vec3, to: Vec3) -> bool {
+        let air = down_time(to.z - from.z);
+        let at = |s: f32| {
+            let t = s * air;
+            let p = from + (to - from) * s;
+            Vec3::new(p.x, p.y, from.z + DOWN_VZ * t - DOWN_G * t * t / 2.0)
+        };
+        let steps = 12;
+        (1..steps).all(|k| {
+            let (a, b) = (at(k as f32 / steps as f32), at((k + 1) as f32 / steps as f32));
+            let hs: &[f32] = if k + 1 == steps { &[0.9, 1.6] } else { &[0.5, 1.4] };
+            hs.iter().all(|&h| !self.blocked(a + Vec3::Z * h, b + Vec3::Z * h, |_| true))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,5 +525,13 @@ mod tests {
         let t = [Vec3::new(0.0, 0.0, 1.0), Vec3::new(2.0, 0.0, 1.0), Vec3::new(0.0, 2.0, 3.0)];
         assert!((z_on(t, 0.5, 0.5).unwrap() - 1.5).abs() < 1e-5);
         assert!(z_on(t, 2.0, 2.0).is_none());
+    }
+
+    #[test]
+    fn jump_down_air_time_matches_retail() {
+        // retail jump-downs: 1 m down in ~0.86 s, 2 m in ~1.03, 5.2 m in ~1.38
+        assert!((down_time(-1.0) - 0.86).abs() < 0.03);
+        assert!((down_time(-2.0) - 1.02).abs() < 0.03);
+        assert!((down_time(-5.2) - 1.38).abs() < 0.04);
     }
 }
