@@ -433,9 +433,12 @@ impl Solid {
 }
 
 // Jumps down from just behind a ledge's lip onto the ground or a lower roof (retail
-// JumpToTarget with an untargeted FootHold, 2022 captures: 132 of them, 7.5-10 m out
-// (most about 9), 1-5 m down, arc with g 10 m/s^2 and v0z 3.14, apex about 0.5 m).
-const DOWN_OUT: [f32; 5] = [9.0, 8.0, 10.0, 7.5, 6.5];
+// JumpToTarget with an untargeted FootHold aimed 9.6 m out and 3 m down; arc with g 10 m/s^2
+// and v0z 3.14, apex about 0.5 m). The jumper keeps going forward all the way down, so
+// the landing is wherever that arc meets the ground: 2022 captures land 6.3 m out from
+// 0.3 m down, 8.9 m from 3 m, 9.6 m from 4 m; live 2026-11-26 the host landed 14.6-16.1 m
+// out from 15.7-18.1 m. A bot landing short of that is pulled forward by the other
+// clients and then snaps back to its stream.
 const DOWN_TURN: [f32; 3] = [0.0, 0.35, -0.35]; // radians off the wall's outward normal
 const DOWN_MIN: f32 = 0.8;
 // MP has no fall damage or drop limit: live 2026-11-26 the host jumped down 16-18.6 m (Ground
@@ -443,15 +446,32 @@ const DOWN_MIN: f32 = 0.8;
 const DOWN_MAX: f32 = 30.0;
 pub const DOWN_G: f32 = 10.0;
 pub const DOWN_VZ: f32 = 3.14;
+// horizontal distance covered (s on this arc's clock, m), retail; then on at DOWN_RUN m/s
+const DOWN_REACH: [(f32, f32); 4] = [(0.0, 0.0), (0.72, 6.25), (1.15, 8.9), (2.18, 15.2)];
+const DOWN_RUN: f32 = 6.1;
+const DOWN_DT: f32 = 0.01;
 
 /// Air time of a jump down that lands dz (< 0) below its take-off.
 pub fn down_time(dz: f32) -> f32 {
     (DOWN_VZ + (DOWN_VZ * DOWN_VZ - 2.0 * DOWN_G * dz.min(0.0)).sqrt()) / DOWN_G
 }
 
+/// Horizontal distance a jump down has covered t s after take-off.
+pub fn down_reach(t: f32) -> f32 {
+    let t = t.max(0.0);
+    for w in DOWN_REACH.windows(2) {
+        let ((t0, d0), (t1, d1)) = (w[0], w[1]);
+        if t <= t1 {
+            return d0 + (d1 - d0) * (t - t0) / (t1 - t0);
+        }
+    }
+    let (tl, dl) = DOWN_REACH[DOWN_REACH.len() - 1];
+    dl + DOWN_RUN * (t - tl)
+}
+
 impl Solid {
     /// Jump-down links: [take-off x, y, z (0.3 m behind a lip), landing x, y, z, wall wx, wy].
-    /// One per metre of ledge, landing on nav ground 6.5-10 m out with a clear arc.
+    /// One per metre of ledge, landing where the retail arc meets nav ground, with a clear arc.
     pub fn downs(&self, g: &NavGraph, ledges: &[[f64; 16]]) -> Vec<[f64; 8]> {
         let nav = NavIndex::new(g);
         let r = |x: f32| ((x * 100.0).round() / 100.0) as f64;
@@ -474,16 +494,12 @@ impl Solid {
                 let found = DOWN_TURN.iter().find_map(|&turn| {
                     let (s, c) = turn.sin_cos();
                     let u = Vec3::new(w.x * c - w.y * s, w.x * s + w.y * c, 0.0);
-                    DOWN_OUT.iter().find_map(|&d| {
-                        let q = from + u * d;
-                        let z = nav.below(q.x, q.y, from.z - DOWN_MIN, from.z - DOWN_MAX)?;
-                        let to = Vec3::new(q.x, q.y, z);
-                        // room to land: ground around the landing at its height
-                        let room = [u, -u, Vec3::new(-u.y, u.x, 0.0), Vec3::new(u.y, -u.x, 0.0)]
-                            .iter()
-                            .all(|&e| nav.on(to + e * 0.6, 0.3));
-                        (room && self.down_clear(from, to)).then_some(to)
-                    })
+                    let to = self.down_landing(&nav, from, u)?;
+                    // room to land: ground around the landing at its height
+                    let room = [u, -u, Vec3::new(-u.y, u.x, 0.0), Vec3::new(u.y, -u.x, 0.0)]
+                        .iter()
+                        .all(|&e| nav.on(to + e * 0.6, 0.3));
+                    (room && self.down_clear(from, to)).then_some(to)
                 });
                 if let Some(to) = found {
                     out.push([r(from.x), r(from.y), r(from.z), r(to.x), r(to.y), r(to.z), r(w.x), r(w.y)]);
@@ -493,12 +509,29 @@ impl Solid {
         out
     }
 
+    /// Where the retail arc from `from` along `u` first meets nav ground at least DOWN_MIN
+    /// below the take-off; None when it comes down on ground higher than that first.
+    fn down_landing(&self, nav: &NavIndex, from: Vec3, u: Vec3) -> Option<Vec3> {
+        let z_at = |t: f32| from.z + DOWN_VZ * t - DOWN_G * t * t / 2.0;
+        let mut t = DOWN_VZ / DOWN_G; // apex: the arc only comes down after it
+        while z_at(t) > from.z - DOWN_MAX {
+            let (z0, z1) = (z_at(t), z_at(t + DOWN_DT));
+            t += DOWN_DT;
+            let q = from + u * down_reach(t);
+            if let Some(z) = nav.below(q.x, q.y, z0, z1) {
+                return (z <= from.z - DOWN_MIN).then(|| Vec3::new(q.x, q.y, z));
+            }
+        }
+        None
+    }
+
     /// Nothing solid in the way of the body along a jump-down's arc.
     fn down_clear(&self, from: Vec3, to: Vec3) -> bool {
         let air = down_time(to.z - from.z);
+        let span = down_reach(air);
         let at = |s: f32| {
             let t = s * air;
-            let p = from + (to - from) * s;
+            let p = from + (to - from) * (down_reach(t) / span);
             Vec3::new(p.x, p.y, from.z + DOWN_VZ * t - DOWN_G * t * t / 2.0)
         };
         let steps = 12;
@@ -596,5 +629,14 @@ mod tests {
         assert!((down_time(-1.0) - 0.86).abs() < 0.03);
         assert!((down_time(-2.0) - 1.02).abs() < 0.03);
         assert!((down_time(-5.2) - 1.38).abs() < 0.04);
+    }
+
+    #[test]
+    fn jump_down_reach_matches_retail() {
+        // retail landings: 3 m down 8.9 m out, 4 m down 9.6 m, 15.7 m down 14.9 m, 18.1 m down 16.1 m
+        for (dz, out, tol) in [(-3.0, 8.9, 0.4), (-4.06, 9.56, 0.4), (-15.7, 14.9, 0.6), (-18.06, 16.1, 0.9)] {
+            let d = down_reach(down_time(dz));
+            assert!((d - out).abs() < tol, "{dz} m down: {d} m out, retail {out}");
+        }
     }
 }
