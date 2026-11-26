@@ -438,7 +438,9 @@ impl Solid {
 const DOWN_OUT: [f32; 5] = [9.0, 8.0, 10.0, 7.5, 6.5];
 const DOWN_TURN: [f32; 3] = [0.0, 0.35, -0.35]; // radians off the wall's outward normal
 const DOWN_MIN: f32 = 0.8;
-const DOWN_MAX: f32 = 5.0; // retail hurt landings start at 5.25 m
+// MP has no fall damage or drop limit: live 2026-11-26 the host jumped down 16-18.6 m (Ground
+// 0x40, plain InAir -> Ground landing) in 2.12-2.21 s, which this arc predicts (2.15-2.27 s).
+const DOWN_MAX: f32 = 30.0;
 pub const DOWN_G: f32 = 10.0;
 pub const DOWN_VZ: f32 = 3.14;
 
