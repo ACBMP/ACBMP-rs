@@ -1889,3 +1889,52 @@ sources from before this work (ba901f0), and passed on the next full run. Not fr
 Next: animate the lift prop (its `AnimComponent` clips 1 and 3, skeletal); `SendCounterWeightDamage`; find what
 sends `ActivateElevator`; crowd and VIPs in the triggers; side-entry ride clips; the beam/pole and corner breaker
 types (1, 3) on maps that have them.
+
+## Retail traces with acbctl (2026-12-05, phase3-retail-traces)
+
+Wave C without the Wine machine: the retail game runs here under Wine with acb2's agent control (acb2 branch
+agent-ctl, `tools/acbctl`), in a Private Match (Escort, San Donato) with an idle acb-bot as the second player.
+`tools/retail/` drives the capture-protocol moves and records them in the tracecmp CSV format; its README has the
+workflow. 37 good takes of 15 moves in `~/.cache/acbmp-re/retail-traces/2026-12-05/` (not in git), ours from
+`tools/trace-ours.sh` (new `lwalk`/`lrun`/`lsprint`: 3 s straight on open ground at 42,45 heading +Y).
+
+Retail memory (ACBMP.exe, this build; image base varies, DYNAMICBASE):
+- Entity: matrix at +0x10 (translation +0x40, row 1 = facing), components at +0x74 (u16 count at +0x7a & 0x3fff).
+  No component has the AIActor vtable, so `acb-trace` can't find a state: `--entity ADDR` (acbctl `status`
+  local_entity) now records positions only.
+- CharacterController = the component with `[[cc+0xd4]+0x18]+0x30` = proxy position (z = feet + 0.37), dirty byte
+  `cc+0x100` (Mac `CharacterController::SetPositionNoBroadphase` 00334290). Writing both plus the matrix is a real
+  teleport; the matrix alone is swept by the controller (stops at walls, up is capped). Only on the ground.
+- Camera: a matrix on the heap 1.2-4 m above the player, roll-free, row 1 = view forward (`findcam.py`). The stick is
+  relative to its yaw, which swings behind a running player, so the driver re-steers at 60 Hz.
+- PC `AIActor::TransitToContext` (0x013f7ac0): current context `[actor + 0x18 + 0x30*[actor+0xfc]]`, its vtable
+  +0x24 gives a descriptor whose +4 is the eFSMContext. The actor itself wasn't found (not a component, not at the
+  usual offsets of the Human object behind component +0xc4). Retail states from the network (host m20/m21 in the
+  bot's log) only arrive while the bot is relevant, i.e. near: mostly missing.
+
+Findings (onset-aligned, 2 takes each, retail takes agree within a few cm):
+| | retail | ours | |
+|---|---|---|---|
+| top speeds | walk 1.9, run (HP) 5.1, sprint (HP+Legs) 6.3 m/s | same | match |
+| start | walk 1.0 m/s at 0.1 s, 1.9 by 0.5 s; run 2.4 at 0.1 s, about 3.5 from 0.2 to 0.6 s, 5.1 by 0.75 s; sprint 2.0 at 0.1 s, 4.7 at 0.2, 5.6 at 0.3, 6.3 by 0.75 s | the gait speed on the first tick | differs (playtest #3 "no wind-up" is ours on purpose; retail is quick but not instant) |
+| stop | slides on: walk 0.4 m, run 0.3 m, sprint 0.45 m over about 0.25-0.4 s | stops within a tick | differs (ours since #3) |
+| sprint into a wall (-18,44.6) | climbs, and with the stick held on tops out at -12.58 44.34 6.32 | Space alone stopped at the wall: wall runs, side jumps and the low-profile edge brake read Shift only | **fixed**: `PlayerInput::high()` (Shift or Space) at those sites; now tops out at -12.41 44.50 6.36 |
+| wall hang on that edge (hold z 6.02, edge x -13.13, wall face x -13.0) | root z 4.865 (wall run and pull-down alike), x -13.484 | z 5.02, x -13.58 | **fixed** height: `Stance::HangWall` up 1.0 -> 1.155. Not the horizontal: retail is 0.45-0.48 m off the wall face under the edge (2 walls), ours 0.45 m off the edge line, so ours hangs 0.1-0.26 m further out where an edge stands proud |
+| climb rise | 2.5 m in about 0.75 s, then hangs | about the same | match |
+| pull-up (hang to roof top) | about 1.4 s | about 0.4 s | differs (ours, playtest #8 instant climbing) |
+| pull-down (W+F at the roof edge) | turns round and lowers in about 1.2 s | at once | differs (ours) |
+| low-profile edge stop (pulldown walk) | stops 0.18 m short of the edge line | walks onto the edge line | differs, small |
+| parapet (-13,0,6) | hops onto the top at -10.28 0.03 6.59 | same spot with Space held; then leaps off, because without the start ramp the stick (held 0.9 s) is still down when it lands | the ramp |
+| railing (34.5,-54.38) | runs up the wall at x 38.3 and comes back down onto the railing 1.07 m out (stands at 37.05, z 1.55) | runs up 1.5 m and drops to the ground between the wall and the railing | open: retail's "nothing to grab" wall run ends on the railing; ours pushes off at 1.5 m/s and only gets 0.75 m out |
+
+Holds: the second wall checked (`leap` start, 5.21 14.37 4.01) hangs from the 8.29 m edge at z 7.09 (1.20 under it,
+0.45 m off the wall face below); ours took the 7.21 m edge there. One take with a shifted start, so not acted on.
+
+Tests: `jump_map::sprinting_climbs_to_the_retail_hang`. Gates: sidejump, leap, pulldown, wallrun, wallrun0 end
+0.155 m lower (hangs), pulldown now at retail's z 4.86; header updated; 60 and 144 fps agree. Kills 8, duel 100/0
+with 0 desync, escort 0 desyncs ([370, 120] this run). `match_over_lossy_localhost` failed once under the full
+suite's load and passed 3/3 alone, before and after the change.
+
+Next: the railing landing (a wall run with nothing to grab that ends on a beam behind), the hang's horizontal
+offset from the wall face, then (the user's call) retail's start ramps and stop slides; Climb and HangFree stances
+likely share the wrist-to-lip 0.155 m but weren't measured.

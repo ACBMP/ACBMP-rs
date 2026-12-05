@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Scripted San Donato regression runs (climb, thin railing, parapet, wall
 # jumps, ledge/beam-end stops, damage roll) at 60 and
-# 144 fps; prints each run's final player line. Expected (both rates):
+# 144 fps; prints each run's final player line. Expected (both rates; the
+# wall hangs dropped 0.155 m on 2026-12-05 for retail's hang height,
+# NOTES "Retail traces with acbctl"):
 #   climb    -10.60 40.28 2.15   (S drops off the hang: retail drop clip, then
 #                                 straight down at its 4.98 m/s; 0.47 s without grabs, so
 #                                 not the hold it let go of, and down to the ground)
@@ -13,16 +15,17 @@
 #                                 the floor at the wall's foot, 0.45 m out)
 #   rebound  -46.79 13.18 -0.01  (10 m hang, S+F: no target in reach, retail
 #                                 farthest foothold 8 m out 3 m down, then drops)
-#   sidejump -22.85 42.05 5.51   (hang at a dead end, Shift+A: 1.47 m gap)
-#   leap     5.21 13.58 7.29     (hang, W+F: 1.08 m up to the next hang)
-#   pulldown -13.58 43.99 5.02   (walk to a roof edge: stops; W+F: hangs)
+#   sidejump -22.85 42.05 5.36   (hang at a dead end, Shift+A: 1.47 m gap)
+#   leap     5.21 13.58 7.13     (hang, W+F: 1.08 m up to the next hang)
+#   pulldown -13.58 43.99 4.86   (walk to a roof edge: stops; W+F: hangs; retail
+#                                 hangs at z 4.865 here, 2026-12-05 acbctl trace)
 #   beamend  38.60 -55.11 1.01   (walk along a railing: stops at its end)
 #   roll     33.74 20.40 0.02    (9.5 m fall, W held: damage roll, 30 %)
 #   pilotis  -41.71 10.61 6.90   (0.6 m drop 0.3 m beside a post: retail
 #                                 CheckForPilotis, onto its centre)
-#   wallrun  -9.45 -2.03 4.39    (Wall Runner: no edge in the low scan, a top
+#   wallrun  -9.45 -2.03 4.24    (Wall Runner: no edge in the low scan, a top
 #                                 5.39 m up -> the 2 m step, hangs from it)
-#   wallrun0 -9.50 -2.03 1.99    (same run without the perk: the lower edge)
+#   wallrun0 -9.50 -2.03 1.84    (same run without the perk: the lower edge)
 set -u
 : "${ACBMP_SCHEMAS:=$HOME/Music/anvilforge-py/src/anvilforge/schemas}" "${ACBMP_EXE:=$HOME/Music/ACB/ACBMP.exe}"
 export ACBMP_SCHEMAS ACBMP_EXE

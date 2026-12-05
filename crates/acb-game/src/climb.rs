@@ -54,13 +54,18 @@ pub enum Stance {
 }
 
 impl Stance {
-    /// Hands relative to the entity (forward, up), from the wait poses'
+    /// Hold relative to the entity (forward, up), from the wait poses'
     /// hand bones (`xx_climb_wait_1m` 0.44 / 1.14, `xx_h_hangwall_wait`
-    /// 0.45 / 1.0, `xx_h_hangfree_wait` -0.04 / 2.30).
+    /// 0.45 / 1.0, `xx_h_hangfree_wait` -0.04 / 2.30), except the wall hang's
+    /// height: retail hangs with the root 1.155 m under the hold (2026-12-05
+    /// traces: a wall run and a pull-down onto the same San Donato edge at
+    /// z 6.02 both hang at z 4.865, NOTES "Retail traces with acbctl"). The
+    /// wait pose's hand bone is the wrist, 0.155 m under the lip the fingers
+    /// close over.
     pub fn hands(self) -> (f32, f32) {
         match self {
             Stance::Climb => (0.44, 1.14),
-            Stance::HangWall => (0.45, 1.0),
+            Stance::HangWall => (0.45, 1.155),
             Stance::HangFree => (-0.04, 2.30),
         }
     }

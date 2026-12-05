@@ -139,6 +139,15 @@ pub struct PlayerInput {
     pub view_lag: u8,
 }
 
+impl PlayerInput {
+    /// High profile: Shift (retail HP) or Space (retail HP+Legs, the sprint).
+    /// Sprinting is high profile too: retail climbs a wall at a sprint as at a
+    /// run (2026-12-05 retail traces, `climb`/`sprint` at -18,44.6).
+    pub fn high(&self) -> bool {
+        self.run || self.sprint
+    }
+}
+
 /// A clip played once in a given frame and held at its end (--pair, kill
 /// victims) instead of everything else.
 #[derive(Clone)]
@@ -760,7 +769,7 @@ impl World {
                     let x = inputs.get(i).copied().unwrap_or_default();
                     let moving = x.forward || x.back || x.left || x.right;
                     let facing = glam::Vec2::new(-p.yaw.sin(), p.yaw.cos());
-                    m.time_scale(i, x.run || x.sprint, moving, p.pos, facing, &body_pos)
+                    m.time_scale(i, x.high(), moving, p.pos, facing, &body_pos)
                 }
                 _ => 1.0,
             };
@@ -808,7 +817,7 @@ impl World {
             // a lift takes a runner in its detection zone
             if let (Some(b), Some(_)) = (&self.breakers, &self.clips.lifts) {
                 let moving = input.forward || input.back || input.left || input.right;
-                if moving && (input.run || input.sprint) && p.free_on_ground() && self.bodies[p.body].scripted.is_none() {
+                if moving && input.high() && p.free_on_ground() && self.bodies[p.body].scripted.is_none() {
                     let facing = glam::Vec2::new(-p.yaw.sin(), p.yaw.cos());
                     if let Some(k) = b.lift_for(&self.breaker_state, p.pos, facing) {
                         let body = &self.bodies[p.body];

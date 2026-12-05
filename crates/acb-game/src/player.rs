@@ -591,7 +591,7 @@ pub(crate) fn drive(
         } else {
             None
         };
-        let (pose, outcome) = cl.update(cc, sk, ground, want, input.jump, drop_press, input.run, dt);
+        let (pose, outcome) = cl.update(cc, sk, ground, want, input.jump, drop_press, input.high(), dt);
         p.pos = cl.pos;
         p.yaw = crate::locomotion::norm_yaw(cl.yaw);
         if crate::trace() && (time * 4.0).floor() != ((time - dt) * 4.0).floor() {
@@ -695,7 +695,7 @@ pub(crate) fn drive(
     };
     if let (Some(hide), true) = (&clipset.hide, p.flight.is_none() || leap.is_some()) {
         let air = p.loco.airborne() || leap.is_some();
-        let high = input.run || input.sprint;
+        let high = input.high();
         let facing = Vec2::new(-p.yaw.sin(), p.yaw.cos());
         // retail InAir order (human::in_air::ORDER): a hold in reach is
         // grabbed (below, in the fall) before a haystack is entered; no
@@ -989,7 +989,7 @@ pub(crate) fn drive(
                     // on, else a run up the wall and back down. The mount's
                     // turn would otherwise never come: nothing delays the run
                     // now that a stop isn't followed by a speed ramp.
-                    let ahead = input.run.then(|| ground.wall_ahead(p.pos, square, square * 5.0)).flatten();
+                    let ahead = input.high().then(|| ground.wall_ahead(p.pos, square, square * 5.0)).flatten();
                     let target = ahead.and_then(|(hit, n)| ground.wall_run_hold(hit, n, p.pos.z, p.wall_runner));
                     let run = |target: Option<(crate::climb::Hold, Vec3, bool)>| {
                         let long = target.is_some_and(|t| t.2);
@@ -1023,7 +1023,7 @@ pub(crate) fn drive(
             // SetBreakHard, `human::ground::BREAK_HARD_DEPTH`), and so does a
             // beam end at any drop (retail HumanNarrowObjectBeam EdgeStop)
             let depth = ground.floor_below(to + Vec3::Z * 0.1).map(|f| p.pos.z - f);
-            if ledge && !input.run && up.is_none() && len > 1e-4 && (beam.is_some() || human::ground::break_hard(depth)) {
+            if ledge && !input.high() && up.is_none() && len > 1e-4 && (beam.is_some() || human::ground::break_hard(depth)) {
                 p.edge = Some(EdgeStop { at: p.pos, along: delta / len });
                 p.loco.blocked(dt);
                 if crate::trace() && (time * 4.0).floor() != ((time - dt) * 4.0).floor() {
@@ -1051,7 +1051,7 @@ pub(crate) fn drive(
                     // in high profile and the faster the move), or backing
                     // over it a plain fall
                     let vel = delta / dt.max(1e-4);
-                    let high = input.run || input.sprint;
+                    let high = input.high();
                     match human::ground::fall_off(p.pos, fwd, delta / len, crate::locomotion::anim_speed(p.loco.speed), high) {
                         // freerunning: a leap as far as a jump goes
                         human::ground::FallOff::Target(_) if running => jump::leap(p, clips, sk, human::ledge::farthest(p.pos, fwd)),

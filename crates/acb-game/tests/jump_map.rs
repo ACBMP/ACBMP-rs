@@ -553,3 +553,29 @@ fn wall_runner_reaches_higher() {
 
 /// Keeps the probe away from the scan's edges, metres.
 const WALLRUNNER_MARGIN: f32 = 0.2;
+
+/// Retail traces (2026-12-05, acbctl on the Wine game, NOTES "Retail traces
+/// with acbctl"): a sprint (HP+Legs, our Space alone) into the roof wall east
+/// of the first spawn climbs it like a run does, and the hang on its edge at
+/// z 6.02 has the root at z 4.865 as in retail. Retail hangs at x -13.484,
+/// 0.48 m off the wall face (x -13.0) under the 0.13 m proud edge; ours keeps
+/// 0.45 m off the edge itself (x -13.58), not yet ported.
+#[test]
+fn sprinting_climbs_to_the_retail_hang() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [-18.0, 44.6, 2.22, -97.0]);
+    for _ in 0..30 {
+        w.step(&[PlayerInput::default()]);
+    }
+    let sprint = PlayerInput { forward: true, sprint: true, cam_yaw: (-7.0f32).to_radians(), ..PlayerInput::default() };
+    for _ in 0..(1.5 / DT) as usize {
+        w.step(&[sprint]);
+    }
+    for _ in 0..(1.0 / DT) as usize {
+        w.step(&[PlayerInput::default()]);
+    }
+    let p = &w.players[0];
+    assert!(p.climb.is_some(), "a sprint at the wall did not climb: {:?}", p.pos);
+    assert!((p.pos.z - 4.865).abs() < 0.02, "hangs at z {:.3}, retail 4.865", p.pos.z);
+    assert!((p.pos.x - -13.58).abs() < 0.02, "hangs at x {:.3}", p.pos.x);
+}
