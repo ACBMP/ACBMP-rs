@@ -16,6 +16,7 @@ USAGE:
 
 OPTIONS (all commands):
   --pid PID          attach to this process instead of searching /proc for ACBMP.exe
+  --entity ADDR      the local player entity (hex, e.g. acbctl status local_entity)
   --offsets FILE     offsets table (default: offsets.toml next to the binary, else built in)
   -h, --help         this help
 
@@ -50,11 +51,12 @@ struct Args {
     to: Option<Vec<f32>>,
     pid: Option<u32>,
     offsets: Option<PathBuf>,
+    entity: Option<u32>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let mut a = Args { cmd: String::new(), out: None, diag: "diag.txt".into(), duration: None, to: None, pid: None, offsets: None };
+    let mut a = Args { cmd: String::new(), out: None, diag: "diag.txt".into(), duration: None, to: None, pid: None, offsets: None, entity: None };
     while let Some(x) = it.next() {
         let mut val = |n: &str| it.next().ok_or_else(|| format!("{n} needs a value"));
         match x.as_str() {
@@ -64,6 +66,11 @@ fn parse_args() -> Result<Args, String> {
             "--duration" => a.duration = Some(val("--duration")?.parse().map_err(|_| "bad --duration")?),
             "--pid" => a.pid = Some(val("--pid")?.parse().map_err(|_| "bad --pid")?),
             "--offsets" => a.offsets = Some(val("--offsets")?.into()),
+            "--entity" => {
+                let v = val("--entity")?;
+                let h = v.trim_start_matches("0x");
+                a.entity = Some(u32::from_str_radix(h, 16).map_err(|_| "bad --entity (hex)")?);
+            }
             "--to" => {
                 let v: Result<Vec<f32>, _> = val("--to")?.split(',').map(|s| s.trim().parse()).collect();
                 let v = v.map_err(|_| "bad --to, expected X,Y,Z[,YAW]")?;
@@ -89,6 +96,12 @@ fn load_offsets(a: &Args) -> Result<(Offsets, String), String> {
         }
         None => Ok((Offsets::embedded(), "built in".into())),
     }
+    .map(|(mut o, src): (Offsets, String)| {
+        if let Some(e) = a.entity {
+            o.entity = e;
+        }
+        (o, src)
+    })
 }
 
 /// (pid, cmdline) of the game: a process whose command line names ACBMP.exe.

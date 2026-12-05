@@ -26,6 +26,9 @@ moves=(
   "pulldown|-12.0,43.99,6.5,90|0=w 3=w,f 3.2= 5=|6"
   "beamend|34.5,-54.38,0.1,-90|0=w,shift 0.6=w,shift,space 0.62=w,shift 1.1= 2=d 5=|6"
   "roll|31,20.4,9.5,-90|0=w 1.5=|3"
+  "lwalk|42,45,0.02,0|0=w 3=|5"
+  "lrun|42,45,0.02,0|0=w,shift 3=|5"
+  "lsprint|42,45,0.02,0|0=w,space 2.5=|5"
 )
 mkdir -p "$out"
 for r in "${moves[@]}"; do

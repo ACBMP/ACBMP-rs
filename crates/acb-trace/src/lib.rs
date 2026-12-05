@@ -109,6 +109,9 @@ pub struct Offsets {
     pub actor_context_off: u32,
     pub context_data_off: u32,
     pub clock_off: u32,
+    /// The local player entity, when known from outside (acbctl `status` local_entity):
+    /// skips the player-array search.
+    pub entity: u32,
     pub classes: Vec<(String, u32)>,
     pub vtables: Vec<(String, u32)>,
 }
@@ -361,6 +364,20 @@ impl<'a, M: Mem> Probe<'a, M> {
             self.state(actor, self.off.context_data_off)?;
             Some((e, coff, actor))
         };
+        if self.off.entity != 0 {
+            let e = self.off.entity;
+            // The AIActor isn't among the PC entity's components (2026-12-05: components at
+            // +0x74, none with the AIActor vtable), so with a given entity the state is optional:
+            // positions only, states from the network (an acb-bot peer's m20 log).
+            let (coff, actor) = match self.components(e, self.off.components_off) {
+                Some((coff, comps)) => (coff, comps.into_iter().find(|&p| self.is(p, "AIActor") && self.state(p, self.off.context_data_off).is_some()).unwrap_or(0)),
+                None => (0, 0),
+            };
+            if actor == 0 {
+                log.push(format!("given entity {e:#x}: no AIActor with a Human* state; recording positions only"));
+            }
+            return Some((0, e, coff, actor));
+        }
         if self.off.pad_mgr_off != 0 {
             let r = at(self.off.pad_mgr_off, slot);
             if r.is_none() {
@@ -408,7 +425,7 @@ impl<'a, M: Mem> Probe<'a, M> {
             "player entity {player:#x} (class {}), components at +{components_off:#x}, AIActor {actor:#x}",
             self.class_name_of(player).unwrap_or("?")
         ));
-        let (_, context_data_off) = self.state(actor, self.off.context_data_off)?;
+        let context_data_off = if actor == 0 { 0 } else { self.state(actor, self.off.context_data_off)?.1 };
         let Some((matrix_off, transpose)) = self.matrix(player, self.off.matrix_off) else {
             log.push("no world matrix found in entity+0..0x200".into());
             return None;
