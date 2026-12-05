@@ -579,3 +579,27 @@ fn sprinting_climbs_to_the_retail_hang() {
     assert!((p.pos.z - 4.865).abs() < 0.02, "hangs at z {:.3}, retail 4.865", p.pos.z);
     assert!((p.pos.x - -13.58).abs() < 0.02, "hangs at x {:.3}", p.pos.x);
 }
+
+/// Retail traces (2026-12-05): a run up the wall by the thin railing
+/// (34.5,-54.38) finds nothing on the wall, comes back off it and hangs free
+/// from the scaffold's front edge 1.07 m out (x 37.05, z 3.95, its face tilted
+/// 30 deg down under a walkable top), the root at retail's x 37.047, z 1.55.
+#[test]
+fn an_empty_wall_run_hangs_from_the_edge_behind() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [34.5, -54.38, 0.1, -90.0]);
+    for _ in 0..30 {
+        w.step(&[PlayerInput::default()]);
+    }
+    let run = PlayerInput { forward: true, run: true, cam_yaw: 0.0, ..PlayerInput::default() };
+    for _ in 0..(1.1 / DT) as usize {
+        w.step(&[run]);
+    }
+    for _ in 0..(1.5 / DT) as usize {
+        w.step(&[PlayerInput::default()]);
+    }
+    let p = &w.players[0];
+    let c = p.climb.as_ref().unwrap_or_else(|| panic!("not hanging: {:?}", p.pos));
+    assert_eq!(c.stance, acb_game::climb::Stance::HangFree);
+    assert!(p.pos.distance(glam::Vec3::new(37.05, -54.38, 1.55)) < 0.05, "hangs at {:?}", p.pos);
+}

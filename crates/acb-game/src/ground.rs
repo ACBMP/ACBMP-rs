@@ -117,14 +117,18 @@ impl Ground {
                 continue;
             }
             let group = if switched.contains(&(e.entity, guidance_system)) { g.group_for(e.entity, guidance_system, true) } else { 0 };
-            let wall = e.normals.iter().map(|n| Vec3::from(*n)).find(|n| n.z.abs() < 0.5 && n.truncate().length() > 0.5);
+            // a face up to about 33 deg off vertical (ours; retail hangs from
+            // an awning's front edge whose face is tilted down 30 deg, n.z
+            // -0.503, under a walkable top: the 2026-12-05 `railing` trace)
+            let wall = e.normals.iter().map(|n| Vec3::from(*n)).find(|n| n.z.abs() < 0.55 && n.truncate().length() > 0.5);
             // the underside of a surface is no hold either (retail EdgeFilter
-            // GroundCeiling)
+            // GroundCeiling); an edge with a walkable top is no underside
             let bar = e.sub_type == SUB_TYPE_POLE;
-            let under = e.normals.iter().any(|n| n[2] < -0.5);
+            let top = e.normals.iter().any(|n| n[2] > 0.7);
+            let under = !top && e.normals.iter().any(|n| n[2] < -0.5);
             if let Some(w) = wall.filter(|_| !under || bar) {
                 let (a, b) = (Vec3::from(e.a), Vec3::from(e.b));
-                g.holds.push(Hold { a, b, wall: w.truncate().normalize(), top: e.normals.iter().any(|n| n[2] > 0.7), bar });
+                g.holds.push(Hold { a, b, wall: w.truncate().normalize(), top, bar });
                 hold_group.push(group);
             }
             // keep edges with a walkable face on top

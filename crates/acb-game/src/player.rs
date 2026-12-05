@@ -616,6 +616,23 @@ pub(crate) fn drive(
                 // not the hold just let go of
                 p.catch_block = EJECT_NO_CATCH;
             }
+            Outcome::WallRunEnd(v) => {
+                p.climb = None;
+                p.loco.resume(pose.clone());
+                let away = v.truncate().normalize_or_zero();
+                if crate::trace() {
+                    eprintln!("wall run end at {:.2?} away {:.2?}: edge behind {:?}", p.pos.to_array(), away.to_array(), ground.overhead_behind(p.pos, away).map(|h| h.1));
+                }
+                if let Some((target, flight, _)) = jump::wall_run_back(ground, clips, p.pos, away) {
+                    jump::take_off(p, clips, sk, target, flight, "off the wall run to the edge behind");
+                } else {
+                    p.loco.start_fall();
+                    p.vel = v;
+                    p.fall_from = p.pos.z;
+                    p.air = Air::start(p.pos.z, Some(0.0));
+                    p.catch_block = EJECT_NO_CATCH;
+                }
+            }
             Outcome::Release(v) => {
                 p.climb = None;
                 p.loco.resume(pose.clone());

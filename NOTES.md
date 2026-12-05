@@ -1925,16 +1925,17 @@ Findings (onset-aligned, 2 takes each, retail takes agree within a few cm):
 | pull-down (W+F at the roof edge) | turns round and lowers in about 1.2 s | at once | differs (ours) |
 | low-profile edge stop (pulldown walk) | stops 0.18 m short of the edge line | walks onto the edge line | differs, small |
 | parapet (-13,0,6) | hops onto the top at -10.28 0.03 6.59 | same spot with Space held; then leaps off, because without the start ramp the stick (held 0.9 s) is still down when it lands | the ramp |
-| railing (34.5,-54.38) | runs up the wall at x 38.3 and comes back down onto the railing 1.07 m out (stands at 37.05, z 1.55) | runs up 1.5 m and drops to the ground between the wall and the railing | open: retail's "nothing to grab" wall run ends on the railing; ours pushes off at 1.5 m/s and only gets 0.75 m out |
+| railing (34.5,-54.38), run up the wall | finds nothing on the wall, comes back 1.07 m and hangs free from the scaffold's front edge (edge x 37.05, z 3.95; root 37.047, 1.55; screenshots) | the edge was no hold (its face is tilted 30 deg down, n.z -0.503, and the underside filter took it), and the run's end fell with grabs blocked | **fixed**: a face up to n.z 0.55 is a wall, an edge with a walkable top is no underside (+14 holds on San Donato, 2509 -> 2523); an empty wall run ends with a targeted hop to an edge behind it facing the same way, 0.3-1.8 m back and 1.8-3.0 m over the feet (`Ground::overhead_behind`, `jump::wall_run_back`; retail `HumanWalling` walling-end JumpToTarget 011d29ae; the window is ours); `Stance::HangFree` -0.04 / 2.30 -> 0.0 / 2.40 from this hang. Ours now hangs at 37.05 1.55 |
 
 Holds: the second wall checked (`leap` start, 5.21 14.37 4.01) hangs from the 8.29 m edge at z 7.09 (1.20 under it,
 0.45 m off the wall face below); ours took the 7.21 m edge there. One take with a shifted start, so not acted on.
 
-Tests: `jump_map::sprinting_climbs_to_the_retail_hang`. Gates: sidejump, leap, pulldown, wallrun, wallrun0 end
+Tests: `jump_map::sprinting_climbs_to_the_retail_hang`, `jump_map::an_empty_wall_run_hangs_from_the_edge_behind`. Gates: sidejump, leap, pulldown, wallrun, wallrun0 end
 0.155 m lower (hangs), pulldown now at retail's z 4.86; header updated; 60 and 144 fps agree. Kills 8, duel 100/0
 with 0 desync, escort 0 desyncs ([370, 120] this run). `match_over_lossy_localhost` failed once under the full
 suite's load and passed 3/3 alone, before and after the change.
 
-Next: the railing landing (a wall run with nothing to grab that ends on a beam behind), the hang's horizontal
-offset from the wall face, then (the user's call) retail's start ramps and stop slides; Climb and HangFree stances
-likely share the wrist-to-lip 0.155 m but weren't measured.
+Next: the wall hang's horizontal offset from the wall face, then (the user's call) retail's start ramps and stop
+slides; the Climb stance likely shares the wrist-to-lip offset (0.155 m on the wall hang, 0.10 m on the free hang)
+but wasn't measured. Gates unchanged by the railing fix (the gate's `railing` jumps onto the thin railing at x 38.6
+with a Space tap; the hang needs a run up the wall without one).

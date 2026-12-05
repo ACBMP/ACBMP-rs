@@ -61,12 +61,14 @@ impl Stance {
     /// traces: a wall run and a pull-down onto the same San Donato edge at
     /// z 6.02 both hang at z 4.865, NOTES "Retail traces with acbctl"). The
     /// wait pose's hand bone is the wrist, 0.155 m under the lip the fingers
-    /// close over.
+    /// close over. The free hang likewise: retail hangs from the awning edge
+    /// at x 37.05, z 3.95 by the `railing` start with the root at x 37.047,
+    /// z 1.55 (one site; the wait pose's wrist says -0.04 / 2.30).
     pub fn hands(self) -> (f32, f32) {
         match self {
             Stance::Climb => (0.44, 1.14),
             Stance::HangWall => (0.45, 1.155),
-            Stance::HangFree => (-0.04, 2.30),
+            Stance::HangFree => (0.0, 2.40),
         }
     }
 
@@ -226,6 +228,9 @@ enum Then {
     Drop(Vec3),
     /// Pushed off the wall (rebound): a targeted jump along this flat direction.
     Eject(Vec2),
+    /// A wall run that found nothing to grab comes back off the wall with
+    /// this velocity.
+    WallRunEnd(Vec3),
     /// Back on the ground (stand up where the last pose stands).
     Stand,
 }
@@ -417,6 +422,9 @@ pub enum Outcome {
     Release(Vec3),
     /// Let go of a swing at its forward peak, flying along this direction.
     SwingJump(Vec2),
+    /// The end of a wall run with nothing to grab: off the wall with this
+    /// velocity, or a hop to an overhead edge behind (`Ground::overhead_behind`).
+    WallRunEnd(Vec3),
 }
 
 impl Climb {
@@ -465,7 +473,7 @@ impl Climb {
                 // up 1.5 m against the wall, then push off it
                 let to = (wall + (n * 0.5).extend(0.0)).with_z(pos.z + 1.5);
                 let hold = Hold { a: wall, b: wall, wall: n, top: false, bar: false };
-                (Seq::new(run, pos, to, yaw, yaw1, Then::Drop((n * 1.5).extend(0.0))), hold)
+                (Seq::new(run, pos, to, yaw, yaw1, Then::WallRunEnd((n * 1.5).extend(0.0))), hold)
             }
         };
         let mut c = Climb::new(hold, Stance::HangWall, pos, yaw, Phase::Seq(seq), Some(from));
@@ -656,6 +664,7 @@ impl Climb {
                     }
                     Then::Drop(v) => (pose, Outcome::Drop(v)),
                     Then::Eject(v) => (pose, Outcome::Eject(v)),
+                    Then::WallRunEnd(v) => (pose, Outcome::WallRunEnd(v)),
                     Then::Stand => {
                         // stand where the last pose's Reference stands,
                         // unless that is not clear floor at the planned
@@ -1079,6 +1088,28 @@ impl Ground {
                 let d = (q - pos).truncate();
                 let ahead = d.dot(fwd);
                 ((min..=max).contains(&ahead) && d.perp_dot(fwd).abs() < 0.7).then_some((ahead, *h, q))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| (x.1, x.2))
+    }
+
+    /// An edge to hang from behind feet at `pos` at the top of a wall run
+    /// that found nothing to grab, `away` being the way off the wall: an
+    /// overhang's front edge facing the same way as the wall (an awning, a
+    /// balcony), 0.3-1.8 m back, within 0.7 m to the side and 1.8-3.0 m above
+    /// the feet. Retail (2026-12-05 trace, the `railing` start 34.5,-54.38):
+    /// the wall run at x 38.3 comes back 1.07 m and hangs from the awning
+    /// edge at x 37.05, z 3.95 (hands 2.5 m over the feet at the top of the
+    /// run), through `HumanWalling`'s walling-end JumpToTarget (011d29ae).
+    /// The window is ours, from that one site.
+    pub fn overhead_behind(&self, pos: Vec3, away: Vec2) -> Option<(Hold, Vec3)> {
+        self.holds_near(pos, 2.2)
+            .filter(|h| h.wall.dot(away) > 0.7)
+            .filter_map(|h| {
+                let q = h.nearest(pos);
+                let d = (q - pos).truncate();
+                let back = d.dot(away);
+                ((0.3..=1.8).contains(&back) && d.perp_dot(away).abs() < 0.7 && (1.8..=3.0).contains(&(q.z - pos.z))).then_some((back, *h, q))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|x| (x.1, x.2))
