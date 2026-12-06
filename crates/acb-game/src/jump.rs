@@ -388,19 +388,6 @@ pub fn feet_on_top(ground: &Ground, clips: &Clips, pos: Vec3, hold: &crate::clim
     flight.clear(ground).then_some((spot, flight, false))
 }
 
-/// The hop from the top of an empty wall run (feet at `pos`, `away` off the
-/// wall) to an overhead edge behind it ([`Ground::overhead_behind`]), the
-/// flight ending with the hands on the edge.
-pub fn wall_run_back(ground: &Ground, clips: &Clips, pos: Vec3, away: Vec2) -> Option<(Vec3, Flight, bool)> {
-    let (hold, q) = ground.overhead_behind(pos, away)?;
-    let stance = ground.hang_stance(q, hold.wall);
-    let feet = crate::climb::entity_for(q, hold.wall, stance);
-    let d = feet - pos;
-    let mut flight = Flight::new(clips, &weights(clips, d), 0, pos, feet, None);
-    flight.grab = Some((hold, q));
-    flight.clear(ground).then_some((feet, flight, false))
-}
-
 /// A jump to swing on a pole for feet at `pos` running along `fwd`: a
 /// pole ahead in reach of [`DETECTION`], the flight ending with the hands on
 /// it (retail `xx_h_air_*_to_swing`; those clips reach 6.5 m ahead on the

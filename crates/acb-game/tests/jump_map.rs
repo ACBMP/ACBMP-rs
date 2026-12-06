@@ -592,14 +592,124 @@ fn an_empty_wall_run_hangs_from_the_edge_behind() {
         w.step(&[PlayerInput::default()]);
     }
     let run = PlayerInput { forward: true, run: true, cam_yaw: 0.0, ..PlayerInput::default() };
-    for _ in 0..(1.1 / DT) as usize {
-        w.step(&[run]);
-    }
-    for _ in 0..(1.5 / DT) as usize {
-        w.step(&[PlayerInput::default()]);
+    let mut states = Vec::new();
+    for i in 0..((1.1 + 1.5) / DT) as usize {
+        w.step(&[if i < (1.1 / DT) as usize { run } else { PlayerInput::default() }]);
+        states.push(w.players[0].trace_state().1);
     }
     let p = &w.players[0];
     let c = p.climb.as_ref().unwrap_or_else(|| panic!("not hanging: {:?}", p.pos));
     assert_eq!(c.stance, acb_game::climb::Stance::HangFree);
+    // retail (2026-12-06): the hop back stays in Ledge, no InAir
+    assert_eq!(runs(&states), ["HumanGround", "HumanWalling", "HumanLedge"], "states {:?}", runs(&states));
     assert!(p.pos.distance(glam::Vec3::new(37.05, -54.38, 1.55)) < 0.05, "hangs at {:?}", p.pos);
+}
+
+/// Consecutive distinct trace states.
+fn runs(states: &[&'static str]) -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = states.to_vec();
+    v.dedup();
+    v
+}
+
+/// Ticks of the first run of `state`, and the index it starts at.
+fn first_run(states: &[&'static str], state: &str) -> Option<(usize, usize)> {
+    let i = states.iter().position(|s| *s == state)?;
+    Some((i, states[i..].iter().take_while(|s| **s == state).count()))
+}
+
+/// Retail state sequences (2026-12-06 traces, AC RE Memory
+/// `acbmp_retail_state_sequences`): a sprint into the roof wall east of the
+/// first spawn is WallingVertical for 0.32-0.37 s, rising about 1.48 m, then
+/// Ledge to the hang, which settles 0.3 s; the stick still held pulls up
+/// and the last clip on the lip is NarrowObject before Ground on the roof.
+#[test]
+fn a_wall_run_follows_the_retail_states() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [-18.0, 44.6, 2.22, -97.0]);
+    for _ in 0..30 {
+        w.step(&[PlayerInput::default()]);
+    }
+    let sprint = PlayerInput { forward: true, sprint: true, cam_yaw: (-7.0f32).to_radians(), ..PlayerInput::default() };
+    let (mut states, mut z) = (Vec::new(), Vec::new());
+    for _ in 0..(3.0 / DT) as usize {
+        w.step(&[sprint]);
+        states.push(w.players[0].trace_state().1);
+        z.push(w.players[0].pos.z);
+    }
+    let (i, n) = first_run(&states, "HumanWalling").expect("no wall run");
+    let secs = n as f32 * DT;
+    assert!((0.32..=0.38).contains(&secs), "Walling {secs:.3} s, retail 0.32-0.37");
+    let rise = z[i + n] - z[i - 1];
+    assert!((rise - 1.48).abs() < 0.1, "Walling rises {rise:.2} m, retail 1.48");
+    assert_eq!(states[i + n], "HumanLedge");
+    let r = runs(&states);
+    assert_eq!(r, ["HumanGround", "HumanWalling", "HumanLedge", "HumanNarrowObject", "HumanGround"], "states {r:?}");
+}
+
+/// Retail is InAir on the frame after the back eject's input (2026-12-06
+/// `eject` traces), with no preparation on the wall first.
+#[test]
+fn the_back_eject_leaves_on_the_next_tick() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [-14.3, 44.2, 2.22, -90.0]);
+    for _ in 0..(0.4 / DT) as usize {
+        w.step(&[PlayerInput { forward: true, run: true, cam_yaw: 0.0, ..PlayerInput::default() }]);
+    }
+    for _ in 0..(1.5 / DT) as usize {
+        w.step(&[PlayerInput::default()]);
+    }
+    assert!(w.players[0].climb.is_some(), "not hanging: {:?}", w.players[0].pos);
+    let eject = PlayerInput { back: true, jump: true, cam_yaw: 0.0, ..PlayerInput::default() };
+    w.step(&[eject]);
+    w.step(&[eject]);
+    assert_eq!(w.players[0].trace_state().1, "HumanInAir", "at {:?}", w.players[0].pos);
+}
+
+/// The stick down on a hang with nothing below keeps hanging (retail: a 0.3 s
+/// S in the 2026-12-06 `climb` traces); letting go is the drop button.
+#[test]
+fn the_stick_down_keeps_the_hang() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [-14.3, 44.2, 2.22, -90.0]);
+    for _ in 0..(0.4 / DT) as usize {
+        w.step(&[PlayerInput { forward: true, run: true, cam_yaw: 0.0, ..PlayerInput::default() }]);
+    }
+    for _ in 0..(1.5 / DT) as usize {
+        w.step(&[PlayerInput::default()]);
+    }
+    let z = w.players[0].pos.z;
+    assert!(w.players[0].climb.is_some(), "not hanging: {:?}", w.players[0].pos);
+    for _ in 0..(1.0 / DT) as usize {
+        w.step(&[PlayerInput { back: true, cam_yaw: 0.0, ..PlayerInput::default() }]);
+    }
+    let p = &w.players[0];
+    assert!(p.climb.is_some(), "let go: {:?}", p.pos);
+    assert!(p.pos.z > z - 1.5, "dropped to {:?}", p.pos);
+}
+
+/// Retail `parapet` (2026-12-06): a sprint at the 1.2 m parapet from the
+/// roof at -13,0,6 jumps onto its top (InAir), which is a NarrowObject.
+#[test]
+fn a_sprint_jumps_onto_the_parapet() {
+    let Some(d) = data() else { return };
+    let mut w = player_at(&d, [-13.0, 0.0, 6.0, -97.0]);
+    for _ in 0..30 {
+        w.step(&[PlayerInput::default()]);
+    }
+    let sprint = PlayerInput { forward: true, sprint: true, cam_yaw: (-7.0f32).to_radians(), ..PlayerInput::default() };
+    let mut states = Vec::new();
+    let mut top = None;
+    for _ in 0..(0.9 / DT) as usize {
+        w.step(&[sprint]);
+        let st = w.players[0].trace_state().1;
+        if st == "HumanNarrowObject" && top.is_none() {
+            top = Some(w.players[0].pos);
+        }
+        states.push(st);
+    }
+    let r = runs(&states);
+    assert_eq!(r[..3], ["HumanGround", "HumanInAir", "HumanNarrowObject"], "states {r:?}");
+    let top = top.unwrap();
+    assert!((top.z - 6.59).abs() < 0.05 && (top.x - -10.3).abs() < 0.3, "on the top at {top:?}, retail -10.28 0.03 6.59");
 }

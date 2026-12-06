@@ -4,9 +4,8 @@
 # 144 fps; prints each run's final player line. Expected (both rates; the
 # wall hangs dropped 0.155 m on 2026-12-05 for retail's hang height,
 # NOTES "Retail traces with acbctl"):
-#   climb    -10.60 40.28 2.15   (S drops off the hang: retail drop clip, then
-#                                 straight down at its 4.98 m/s; 0.47 s without grabs, so
-#                                 not the hold it let go of, and down to the ground)
+#   climb    -10.60 40.58 4.87   (S for 0.3 s keeps the hang, as retail does in the
+#                                 2026-12-06 traces; letting go is the drop button)
 #   railing   38.60 -54.38 1.01
 #   parapet  -10.29 -0.08 6.59   (a jump up, the stick let go at 0.4 s on the top;
 #                                 gaits are instant, so all these inputs come

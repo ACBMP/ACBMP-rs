@@ -250,6 +250,10 @@ struct Seq {
     then: Then,
     /// Playback rate (a standing mount plays its clip in [`MOUNT_TIME`]).
     rate: f32,
+    /// Retail-measured timing: per stage, its duration (s) and the entity
+    /// position at its end, moved to linearly (instead of the clips' root
+    /// motion; each clip is stretched over its stage).
+    timed: Option<Vec<(f32, Vec3)>>,
 }
 
 #[derive(Clone)]
@@ -307,11 +311,36 @@ const HANGWALL_DROP_SPEED: f32 = 4.98;
 /// retail clip takes 0.87 s, which reads as charging up, so it plays at speed;
 /// the first move can start at once after it.
 const MOUNT_TIME: f32 = 0.2;
-/// Closer to the wall than this a wall run skips the run-up clip (0.27 s of
-/// stepping in place otherwise), metres (ours).
+/// Closer to the wall than this a Wall Runner wall run skips the run-up
+/// clip (0.27 s of stepping in place otherwise), metres (ours).
 const WALL_RUN_NEAR: f32 = 0.7;
+/// A wall run as retail plays it (2026-12-06 traces, 11 wall runs on San
+/// Donato, AC RE Memory `acbmp_retail_state_sequences`): no run-up, the
+/// entry leap reaches the wall and rises 0.98 m in 0.133 s, the step rises
+/// 0.5 m more in 0.217 s (a 0.07 s pause, then the rise), and
+/// WallingVertical ends there, 0.35 s and 1.48 m up. The grab is Ledge:
+/// 0.367 s to the hang (1.165 m on the 251 cm grab).
+const WALL_RUN_ENTRY: (f32, f32) = (0.133, 0.98);
+const WALL_RUN_STEP: (f32, f32) = (0.217, 0.5);
+const WALL_RUN_GRAB: (f32, f32) = (0.367, 1.165);
+/// After the grab the hang settles before a move is taken: a held stick
+/// starts retail's pull-up 0.30 s after the root reached the hang (`sprint`
+/// takes), and 0.18 s of stick there did nothing (`run`).
+const WALL_RUN_SETTLE: f32 = 0.3;
+/// The hop from the top of an empty wall run back to an overhead edge
+/// behind it: retail glides there in 0.367 s without leaving the Ledge
+/// context or turning round (`railing`, 1.07 m back and 0.08 m up).
+const HOP_BACK_TIME: f32 = 0.367;
+/// The stick down on a hang with no hold below lets go (it did before the
+/// 2026-12-06 traces; retail doesn't, see `plan`).
+const HANG_DOWN_LETS_GO: bool = false;
 /// Length of `xx_h_wait_hipm_footl_tr_climbing_1m`, seconds.
 const MOUNT_CLIP: f32 = 0.867;
+
+/// The clips of a wall run before its grab (retail WallingVertical).
+fn walling_clip(c: &str) -> bool {
+    (c.contains("wallingfront") || c.contains("impultion") || c == WALL_RUNNER_STEP_CLIP) && !c.contains("_tr_hangwall")
+}
 
 /// Facing into a wall with outward normal `n`.
 pub fn yaw_into(n: Vec2) -> f32 {
@@ -453,7 +482,22 @@ impl Climb {
         let step = if long { WALL_RUNNER_STEP_CLIP } else { "xx_h_wallingfront_step1_footr" };
         let run = ["xx_h_impultionstraight_footl_to_wallingfront_step1_footr", "xx_h_wallingfront_entry_footl_a", step];
         let yaw1 = yaw_into(n);
-        let run: &[&'static str] = if (wall - pos).truncate().length() < WALL_RUN_NEAR { &run[1..] } else { &run };
+        // retail runs straight into the leap (no run-up clip); the Wall
+        // Runner's long step keeps ours
+        let run: &[&'static str] = if !long || (wall - pos).truncate().length() < WALL_RUN_NEAR { &run[1..] } else { &run };
+        // retail timing ([`WALL_RUN_ENTRY`]): the entry ends at the wall
+        let profile = |to: Vec3, grab: bool| {
+            let at = |dz: f32| to.truncate().extend((pos.z + dz).min(to.z));
+            let mut k = vec![(WALL_RUN_ENTRY.0, at(WALL_RUN_ENTRY.1)), (WALL_RUN_STEP.0, at(WALL_RUN_ENTRY.1 + WALL_RUN_STEP.1))];
+            if grab {
+                let rest = to.z - k[1].1.z;
+                k.push((WALL_RUN_GRAB.0 * (rest / WALL_RUN_GRAB.1).max(1.0), to));
+                k.push((WALL_RUN_SETTLE, to));
+            } else {
+                k[1].1 = to;
+            }
+            k
+        };
         let (seq, hold) = match target {
             Some((hold, point)) => {
                 let to = entity_for(point, hold.wall, Stance::HangWall);
@@ -466,14 +510,23 @@ impl Climb {
                 } else {
                     "xx_h_wallingfront_step1_footr_tr_hangwall_251cm_000cm_a"
                 };
-                let clips: Vec<&'static str> = run.iter().copied().chain([grab]).collect();
-                (Seq::new(&clips, pos, to, yaw, yaw_into(hold.wall), Then::Hold(Stance::HangWall, hold)), hold)
+                let settle: &[&'static str] = if long { &[] } else { &["xx_h_hangwall_wait"] };
+                let clips: Vec<&'static str> = run.iter().copied().chain([grab]).chain(settle.iter().copied()).collect();
+                let mut seq = Seq::new(&clips, pos, to, yaw, yaw_into(hold.wall), Then::Hold(Stance::HangWall, hold));
+                if !long {
+                    seq.timed = Some(profile(to, true));
+                }
+                (seq, hold)
             }
             None => {
                 // up 1.5 m against the wall, then push off it
                 let to = (wall + (n * 0.5).extend(0.0)).with_z(pos.z + 1.5);
                 let hold = Hold { a: wall, b: wall, wall: n, top: false, bar: false };
-                (Seq::new(run, pos, to, yaw, yaw1, Then::WallRunEnd((n * 1.5).extend(0.0))), hold)
+                let mut seq = Seq::new(run, pos, to, yaw, yaw1, Then::WallRunEnd((n * 1.5).extend(0.0)));
+                if !long {
+                    seq.timed = Some(profile(to, false));
+                }
+                (seq, hold)
             }
         };
         let mut c = Climb::new(hold, Stance::HangWall, pos, yaw, Phase::Seq(seq), Some(from));
@@ -523,9 +576,12 @@ impl Climb {
     /// InAir, WallingVertical and Ledge): a wall run is `HumanWalling` until
     /// its grab clip (`…_tr_hangwall_…`) starts, everything else on the wall
     /// is `HumanLedge`. Trace only, no effect on movement.
+    /// The last clip of a pull-up, stepping off the lip, is retail's
+    /// NarrowObject (0.15 s on the edge before Ground, `sprint` trace).
     pub fn retail_context(&self) -> &'static str {
         match &self.phase {
-            Phase::Seq(s) if self.last.starts_with("wall run") && !s.clips[s.stage].contains("_tr_hangwall") => "HumanWalling",
+            Phase::Seq(s) if self.last.starts_with("wall run") && walling_clip(s.clips[s.stage]) => "HumanWalling",
+            Phase::Seq(s) if self.last == "pull-up" && s.clips[s.stage].contains("_tr_freestep_entry") => "HumanNarrowObject",
             _ => "HumanLedge",
         }
     }
@@ -647,13 +703,24 @@ impl Climb {
                 (pose, Outcome::Climbing)
             }
             Phase::Seq(s) => {
-                s.t += dt * s.rate;
                 let list: Vec<&Clip> = s.names.iter().map(|c| clips.get(c)).collect();
                 let c = list[s.stage];
-                let (fh, fz, fy) = seq_progress(&list, s.stage, s.t);
-                let h = s.from.truncate().lerp(s.to.truncate(), fh);
-                self.pos = h.extend(s.from.z + (s.to.z - s.from.z) * fz);
-                self.yaw = s.yaw0 + turn(s.yaw0, s.yaw1) * fy;
+                if let Some(k) = &s.timed {
+                    // each clip stretched over its stage, linear moves
+                    s.t += dt * c.length.max(1e-3) / k[s.stage].0.max(1e-3);
+                    let f = if c.length > 1e-3 { (s.t / c.length).clamp(0.0, 1.0) } else { 1.0 };
+                    let a = if s.stage == 0 { s.from } else { k[s.stage - 1].1 };
+                    self.pos = a.lerp(k[s.stage].1, f);
+                    let total: f32 = k.iter().map(|x| x.0).sum();
+                    let done = k[..s.stage].iter().map(|x| x.0).sum::<f32>() + f * k[s.stage].0;
+                    self.yaw = s.yaw0 + turn(s.yaw0, s.yaw1) * (done / total.max(1e-3)).min(1.0);
+                } else {
+                    s.t += dt * s.rate;
+                    let (fh, fz, fy) = seq_progress(&list, s.stage, s.t);
+                    let h = s.from.truncate().lerp(s.to.truncate(), fh);
+                    self.pos = h.extend(s.from.z + (s.to.z - s.from.z) * fz);
+                    self.yaw = s.yaw0 + turn(s.yaw0, s.yaw1) * fy;
+                }
                 let pose = c.sample(sk, s.t.min(c.length));
                 if s.t < c.length {
                     return (pose, Outcome::Climbing);
@@ -675,7 +742,24 @@ impl Climb {
                     }
                     Then::Drop(v) => (pose, Outcome::Drop(v)),
                     Then::Eject(v) => (pose, Outcome::Eject(v)),
-                    Then::WallRunEnd(v) => (pose, Outcome::WallRunEnd(v)),
+                    Then::WallRunEnd(v) => {
+                        // an overhead edge behind: retail's walling-end
+                        // JumpToTarget (`HumanWalling` 011d29ae) glides onto
+                        // it inside Ledge ([`HOP_BACK_TIME`])
+                        let away = v.truncate().normalize_or_zero();
+                        match ground.overhead_behind(self.pos, away) {
+                            Some((hold, q)) => {
+                                let stance = ground.hang_stance(q, hold.wall);
+                                let to = entity_for(q, hold.wall, stance);
+                                let mut hop = Seq::new(&[stance.wait()], self.pos, to, self.yaw, yaw_into(hold.wall), Then::Hold(stance, hold));
+                                hop.timed = Some(vec![(HOP_BACK_TIME, to)]);
+                                self.last = "hop to the edge behind";
+                                self.phase = Phase::Seq(hop);
+                                (pose, Outcome::Climbing)
+                            }
+                            None => (pose, Outcome::WallRunEnd(v)),
+                        }
+                    }
                     Then::Stand => {
                         // stand where the last pose's Reference stands,
                         // unless that is not clear floor at the planned
@@ -729,8 +813,11 @@ impl Climb {
         if self.stance == Stance::HangFree {
             return None;
         }
+        // retail is InAir on the frame after the input (2026-12-06 `eject`
+        // traces): the push-off happens in the flight, so no preparation
+        // clip here; the empty sequence ends on the next tick
         let yaw = self.yaw;
-        Some((Seq::new(&["xx_h_hangwall_tr_rebound_footl"], self.pos, self.pos, yaw, yaw, Then::Eject(away)), "back eject"))
+        Some((Seq::new(&[], self.pos, self.pos, yaw, yaw, Then::Eject(away)), "back eject"))
     }
 
     /// The leap to a hold 0.9-2.6 m above.
@@ -881,6 +968,13 @@ impl Climb {
                         return Some((seq(&["xx_h_hangwall_d_climb_1m"], to, y1, then), "hang down to climb"));
                     }
                 }
+                // nothing below: retail keeps hanging (a 0.3 s S in the
+                // 2026-12-06 `climb` traces); letting go is the drop button
+                // (`Climb::update` `release`). How long retail would need the
+                // stick held, if at all, is unknown: ours never lets go on it.
+                if !HANG_DOWN_LETS_GO {
+                    return None;
+                }
                 // let go: retail `HumanLedge::ReleaseToInAir` (00d86ac2) plays
                 // these drop actions and the fall goes on at the clip's end
                 // velocity (no push off the wall)
@@ -946,6 +1040,7 @@ impl Seq {
             yaw1,
             then,
             rate: 1.0,
+            timed: None,
         }
     }
 }

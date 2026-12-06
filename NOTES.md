@@ -1968,3 +1968,31 @@ Ours: `Player::trace_state` now maps a climb to `HumanWalling` while a wall run'
 | walk, lwalk/lrun/lsprint | Ground only | Ground only | match |
 
 Not changed: start ramps, stop slides and pull-up timing are the user's; the others are open questions.
+
+### Following retail's states (2026-12-06, the user: "just follow retail")
+
+Changed (ours re-run in `~/.cache/acbmp-re/retail-traces/2026-12-06/ours2/`, the first pass is `ours/`):
+- **Wall run timing** (`climb.rs` `WALL_RUN_ENTRY/STEP/GRAB/SETTLE`, `Seq::timed`): no run-up clip (retail runs
+  straight into the leap; the Wall Runner long step keeps ours), entry 0.133 s to the wall and +0.98 m, step
+  0.217 s and +0.5 m (WallingVertical ends: 0.35 s, +1.48 m), grab 0.367 s to the hang, then 0.30 s settling on
+  the hang before a move is taken (retail's held stick starts the pull-up 0.30 s after the hang is reached;
+  0.18 s did nothing). Each clip is stretched over its stage, the entity moves linearly. Walling is now 0.35 s /
+  +1.44 m (retail 0.32-0.37 s / +1.48 m) in every wall run.
+- **Back eject**: no 0.2 s preparation clip; InAir on the next tick (retail +0.02 s; ours now +0.03 s).
+- **Empty wall run with an edge behind**: the climb glides onto it in 0.367 s inside Ledge (`Then::WallRunEnd` ->
+  `Ground::overhead_behind`), no flight; `jump::wall_run_back` is gone.
+- **Stick down on a hang with nothing below** keeps hanging (`HANG_DOWN_LETS_GO = false`); the drop button lets
+  go. Retail's threshold, if any, is unknown: only "0.3 s does nothing" is measured.
+- **Pull-up lip**: its last clip (`…_tr_freestep_entry_footl`) reports `HumanNarrowObject`.
+- **parapet** replay holds Space as retail holds HP+Legs (Shift alone mounted the wall): ours jumps onto the top
+  (InAir -> NarrowObject at z 6.59, as retail).
+- Gates: only `climb` changed (keeps the hang at -10.60 40.58 4.87). Tests: `jump_map`
+  `a_wall_run_follows_the_retail_states`, `the_back_eject_leaves_on_the_next_tick`, `the_stick_down_keeps_the_hang`,
+  `a_sprint_jumps_onto_the_parapet`; `an_empty_wall_run_hangs_from_the_edge_behind` asserts no InAir.
+
+State sequences now equal retail's for walk, run-free moves, climb, eject, sprint, railing, beamend, pulldown.
+Still different, all from the start ramp (the user's): `run` (ours reaches the hang 0.4 s sooner, so the stick
+still held pulls up), `turn180` (ours reaches the wall), `parapet` (ours lands on the top 0.37 s sooner with the
+stick still held and leaps off the far side; retail also stands still 0.2 s at x -12.54 before its takeoff, one
+site, not ported). Eject's flight is 0.08 s shorter (retail holds 0.05 s, then pushes 0.3 m out); the pull-up's
+NarrowObject is 0.27 s (retail 0.15 s; pull-up timing is the user's).
