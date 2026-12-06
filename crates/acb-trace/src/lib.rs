@@ -314,7 +314,9 @@ impl<'a, M: Mem> Probe<'a, M> {
             }
             (0..n).map(|i| self.mem.u32(arr + 4 * i)).collect()
         };
-        let has_actor = |c: &Vec<u32>| c.iter().any(|&p| self.is(p, "AIActor"));
+        // a component that is the AIActor (Mac) or holds it at +0x18 (PC, see actor_of)
+        let links = |p: u32| self.mem.u32(p + 0x18).and_then(|a| self.mem.u32(a + 0x104)).and_then(|l| self.mem.u32(l + 4)) == Some(ent);
+        let has_actor = |c: &Vec<u32>| c.iter().any(|&p| self.is(p, "AIActor") || links(p));
         if fixed != 0 {
             return read(fixed).map(|c| (fixed, c));
         }
@@ -340,6 +342,18 @@ impl<'a, M: Mem> Probe<'a, M> {
         (0..0x40).step_by(4).find_map(try_off)
     }
 
+    /// The entity's AIActor with a readable state: a component (Mac), or on PC the Human
+    /// that the behaviour component (BhvAssassin) holds at +0x18, linked back to the
+    /// entity by [[actor+0x104]+4] (AC-RE-Memory acbmp_local_player_fsm_state).
+    fn actor_of(&self, e: u32, comps: &[u32]) -> Option<u32> {
+        let ok = |p: u32| self.state(p, self.off.context_data_off).is_some();
+        comps.iter().copied().find(|&p| self.is(p, "AIActor") && ok(p)).or_else(|| {
+            comps.iter().filter_map(|&c| self.mem.u32(c + 0x18)).find(|&p| {
+                p != 0 && self.mem.u32(p + 0x104).and_then(|l| self.mem.u32(l + 4)) == Some(e) && ok(p)
+            })
+        })
+    }
+
     /// World matrix of an entity: (offset, transpose).
     pub fn matrix(&self, ent: u32, fixed: u32) -> Option<(u32, bool)> {
         let at = |off: u32| self.mem.f32s::<16>(ent + off).and_then(|m| matrix_layout(&m).map(|t| (off, t)));
@@ -360,17 +374,14 @@ impl<'a, M: Mem> Probe<'a, M> {
                 return None;
             }
             let (coff, comps) = self.components(e, self.off.components_off)?;
-            let actor = comps.into_iter().find(|&p| self.is(p, "AIActor"))?;
-            self.state(actor, self.off.context_data_off)?;
+            let actor = self.actor_of(e, &comps)?;
             Some((e, coff, actor))
         };
         if self.off.entity != 0 {
             let e = self.off.entity;
-            // The AIActor isn't among the PC entity's components (2026-12-05: components at
-            // +0x74, none with the AIActor vtable), so with a given entity the state is optional:
-            // positions only, states from the network (an acb-bot peer's m20 log).
+            // With a given entity the state is optional (positions only if no actor is found).
             let (coff, actor) = match self.components(e, self.off.components_off) {
-                Some((coff, comps)) => (coff, comps.into_iter().find(|&p| self.is(p, "AIActor") && self.state(p, self.off.context_data_off).is_some()).unwrap_or(0)),
+                Some((coff, comps)) => (coff, self.actor_of(e, &comps).unwrap_or(0)),
                 None => (0, 0),
             };
             if actor == 0 {
@@ -505,7 +516,7 @@ mod tests {
         h.put_u32(comps + 4, actor);
         h.put_u32(comps + 8, HEAP + 0xd100);
         h.put_u32(actor, vt["AIActor"]);
-        h.put_u32(actor + 0x18, context);
+        h.put_u32(actor + off.actor_context_off, context);
         h.put_u32(context + 0x10, data);
         h.put_u32(data, vt[&format!("{state}Data")]);
         let (s, c) = yaw.sin_cos();
@@ -545,6 +556,28 @@ mod tests {
         assert_eq!(s.state, "HumanInAir");
         assert_eq!(s.pos, [12.5, -3.0, 7.25]);
         assert!((s.yaw - 0.5).abs() < 1e-5, "{}", s.yaw);
+    }
+
+    #[test]
+    fn pc_actor_behind_behaviour_component() {
+        // PC: the Human isn't a component; the behaviour component holds it at +0x18 and
+        // the actor links back to the entity through [[actor+0x104]+4].
+        let mut off = Offsets::embedded();
+        off.vtables.clear();
+        off.engine_ctx_rva = 0x8_0000;
+        let (m, mut h) = image(&off, "HumanWalling", [1.0, 2.0, 3.0], 0.0);
+        let (ent, comps, actor, bhv, link) = (HEAP + 0x9000, HEAP + 0x9800, HEAP + 0xa000, HEAP + 0xd200, HEAP + 0xd300);
+        h.put_u32(comps + 4, bhv);
+        h.put_u32(bhv + 0x18, actor);
+        h.put_u32(actor + 0x104, link);
+        h.put_u32(link + 4, ent);
+        off.entity = ent;
+        let mem = Two(m, h);
+        let p = Probe { mem: &mem, off: &off, module: Module { base: BASE, end: BASE + 0x10_0000 } };
+        let mut log = Vec::new();
+        let c = p.resolve(&mut log).unwrap_or_else(|| panic!("{log:#?}"));
+        assert_eq!(c.actor, actor);
+        assert_eq!(p.sample(&c).unwrap().state, "HumanWalling");
     }
 
     #[test]
