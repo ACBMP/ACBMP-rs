@@ -1939,3 +1939,32 @@ Next: the wall hang's horizontal offset from the wall face, then (the user's cal
 slides; the Climb stance likely shares the wrist-to-lip offset (0.155 m on the wall hang, 0.10 m on the free hang)
 but wasn't measured. Gates unchanged by the railing fix (the gate's `railing` jumps onto the thin railing at x 38.6
 with a Space tap; the hang needs a run up the wall without one).
+
+## Retail state sequences (2026-12-06, phase3-retail-traces)
+
+The retail takes now carry the player's locomotion context: `retail_move.py` records through
+`acb-trace record --entity`, which reads `[[[actor+0x48]+0x10]+4]` (AC RE Memory
+`acbmp_local_player_fsm_state`). Retail MP's track 1 only has Ground, InAir, WallingVertical and Ledge, plus
+NarrowObject (seen here for the first time: standing on a parapet top, and for 0.15 s at the top of a pull-up).
+Ours: `Player::trace_state` now maps a climb to `HumanWalling` while a wall run's clips before its grab clip
+(`…_tr_hangwall_…`) play, else `HumanLedge` (`Climb::retail_context`, trace only; it was `HumanClimb`).
+`tools/tracecmp.py` prints a state table: the two sequences lined up (difflib), each context's start and duration,
+`--min-seg N` folds flicker, `--coarse` folds Walling/Ledge. 25 takes of 13 moves in
+`~/.cache/acbmp-re/retail-traces/2026-12-06/` (not in git; `beamend-2` ran off sideways, ignore it), ours in
+`ours/`. Times below count from the first input (retail t - 0.25).
+
+| move | retail | ours | |
+|---|---|---|---|
+| wall run (climb, eject, run, sprint, railing, beamend; 11 takes) | WallingVertical 0.32-0.37 s, rising 1.3-1.4 m (z leaves the ground 0.1-0.2 m before it starts), then Ledge | Walling 0.53 s (impulsion + entry + step clips), rising 1.15 m | ours 0.18 s longer and 0.2 m lower at the switch; the grab clip may start earlier in retail, or retail's step is already Ledge |
+| enter Walling from the start spot (5 m run-up) | 0.82-0.93 s (sprint), 1.12 s (run) | 0.58 s (sprint), 0.72 s (run) | the start ramp (the user's call) |
+| eject (Back + empty hand at 3.0 s) | Ledge -> InAir at 3.02 s (next frame), InAir 0.68 s, lands 3.70 s | InAir at 3.22 s, 0.60 s, lands 3.82 s | ours lets go 0.2 s late and falls 0.08 s shorter |
+| climb (S 0.3 s at 8.5 s on the wall) | stays in Ledge (z 3.62, both days) | Ledge -> InAir 8.83 -> Ground: lets go | differs: a short S on the wall doesn't let go in retail |
+| run (stick released at 2.0 s) | Ledge from 1.43 s, still hanging at 4.3 s (z 4.865) | pulls up, Ground on the roof at 2.67 s | ours pulls up with the stick held 0.75 s on the hang; retail doesn't in 0.57 s (pull-up timing: the user's call) |
+| sprint (A held to 2.0 s) | Ledge 1.15 s -> NarrowObject 2.45-2.55 s (0.15 s, z 6.10) -> Ground (z 6.32) | Ledge 1.12 s -> Ground 2.53 s | top-out timing close; retail passes through NarrowObject on the lip |
+| railing / beamend (empty wall run, hop back to the scaffold edge) | Walling 0.35 s -> Ledge at 1.03-1.05 s; the hop back is inside Ledge, no InAir | Walling 0.53 s -> InAir 0.30 s -> Ledge at 1.37 s | ours flies (`jump::wall_run_back`); retail's walling-end JumpToTarget switches straight to Ledge |
+| pulldown (W+hand; retail script at 3.2 s, ours at 3.0 s) | Ground -> Ledge at 3.22 s | Ground -> Ledge at 3.02 s | both switch on the input frame; retail then lowers for 1.2 s inside Ledge (known, ours instant) |
+| parapet (-13,0,6) | Ground -> InAir at 0.50 s (0.33 s, z 5.46 -> 6.58) -> NarrowObject (stands on the top) | Ground -> Ledge at 0.27 s (a mount), 3.75 s on the wall | differs: retail jumps onto the parapet top; ours mounts the wall |
+| turn180 | Ground only | Ground -> Walling -> Ledge -> InAir -> Ground: reaches the wall 5 m ahead | the start ramp: at full speed from the first tick, ours covers 5 m in 1 s |
+| walk, lwalk/lrun/lsprint | Ground only | Ground only | match |
+
+Not changed: start ramps, stop slides and pull-up timing are the user's; the others are open questions.

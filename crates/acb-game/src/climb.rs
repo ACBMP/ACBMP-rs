@@ -519,6 +519,17 @@ impl Climb {
         format!("CLIMB {:?} {phase}", self.stance)
     }
 
+    /// Retail MP locomotion context for traces (track 1 only has Ground,
+    /// InAir, WallingVertical and Ledge): a wall run is `HumanWalling` until
+    /// its grab clip (`…_tr_hangwall_…`) starts, everything else on the wall
+    /// is `HumanLedge`. Trace only, no effect on movement.
+    pub fn retail_context(&self) -> &'static str {
+        match &self.phase {
+            Phase::Seq(s) if self.last.starts_with("wall run") && !s.clips[s.stage].contains("_tr_hangwall") => "HumanWalling",
+            _ => "HumanLedge",
+        }
+    }
+
     /// Swinging on a pole.
     pub fn swinging(&self) -> bool {
         matches!(self.phase, Phase::Swing(..))

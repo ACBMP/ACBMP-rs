@@ -10,6 +10,8 @@ import math, struct, sys, threading, time, json, socket, argparse
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 ACBCTL = __import__('os').environ.get('ACBCTL', __import__('os').path.expanduser('~/Music/acb2/acb2/tools/acbctl'))
 from mem import u32, f32s
+import os, signal, subprocess
+TRACE_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../target/release/acb-trace')
 
 MOVES = {  # docs/capture-protocol.md
     'walk':     ((-18, 44.6, 2.22, -97), "0=w 2="),
@@ -142,6 +144,8 @@ def main():
     ap.add_argument('--tail', type=float, default=2.0)
     ap.add_argument('--cam', required=True)
     ap.add_argument('--shot', action='append', default=[], help='T:PATH screenshot at script time T')
+    ap.add_argument('--trace', default=TRACE_BIN if os.path.exists(TRACE_BIN) else '',
+                    help='acb-trace binary: record the take with `record --entity` (fills retail_state); empty = positions only')
     a = ap.parse_args()
     E = int(a.entity, 16)
     CAM = int(a.cam, 16)
@@ -168,6 +172,15 @@ def main():
     for item in script.split():
         t, keys = item.split('=')
         ev.append((float(t), [k for k in keys.split(',') if k]))
+    tr = tr_t0 = None
+    if a.trace:
+        tr = subprocess.Popen([a.trace, 'record', '--entity', f'{E:#x}', '--out', a.out + '.trace'],
+                              stderr=subprocess.PIPE, text=True)
+        line = tr.stderr.readline()  # "recording ..." once the chain resolved
+        tr_t0 = time.monotonic()
+        if not line.startswith('recording'):
+            tr.kill()
+            sys.exit(f'acb-trace: {line.strip()} {tr.stderr.read().strip()}')
     rec = Recorder(E); rec.start()
     time.sleep(0.25)
     t0 = time.monotonic()
@@ -203,17 +216,36 @@ def main():
                 c(f'stick L {sx:.3f} {sy:.3f}'); last = cur
         if shots and shots[0][0] <= now:
             t_, pth = shots.pop(0)
-            import subprocess
+            pass
             subprocess.Popen(['python3', ACBCTL + '/acbctl.py', '--raw', 'screenshot', pth, '2'], stdout=subprocess.DEVNULL)
         time.sleep(1 / 60)
     c('release all')
     rec.stop = True; rec.join()
+    if tr:
+        tr.send_signal(signal.SIGUSR1)
+        print(tr.stderr.read().strip(), file=sys.stderr)
+        tr.wait(10)
     jumps = [i for i in range(1, len(rec.rows)) if math.dist(rec.rows[i][1], rec.rows[i - 1][1]) > 1.0]
     yerr = abs(((yaw - fy + 180) % 360) - 180)
+    if tr and (math.hypot(p[0] - x, p[1] - y) > 0.3 or jumps or yerr > 5) and os.path.exists(a.out + '.trace'):
+        os.remove(a.out + '.trace')
     if math.hypot(p[0] - x, p[1] - y) > 0.3:
         sys.exit(f'bad take: started at {p}')
     if jumps or yerr > 5:
         sys.exit(f'bad take: yaw error {yerr:.1f}, jumps at {jumps[:3]}')
+    if tr:
+        # acb-trace's rows, time rebased onto the recorder's (t = 0 a quarter second before the first input)
+        shift = tr_t0 - rec.t0
+        with open(a.out + '.trace') as f, open(a.out, 'w') as g:
+            g.write(f.readline())
+            n = 0
+            for l in f:
+                c_ = l.split(',')
+                c_[1] = f'{float(c_[1]) + shift:.4f}'
+                g.write(','.join(c_)); n += 1
+        os.remove(a.out + '.trace')
+        print(f'wrote {n} acb-trace rows (t shift {shift:+.3f}); end {rec.rows[-1][1]}', file=sys.stderr)
+        return
     write_csv(rec.rows, a.out)
     print(f'wrote {len(rec.rows)} rows; end {rec.rows[-1][1]}', file=sys.stderr)
 

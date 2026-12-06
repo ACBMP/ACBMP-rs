@@ -135,8 +135,8 @@ impl Player {
             ("hide", "HumanHayStack")
         } else if self.climb.as_ref().is_some_and(|c| c.swinging()) {
             ("swing", "HumanLedge")
-        } else if self.climb.is_some() {
-            ("climb", "HumanClimb")
+        } else if let Some(c) = &self.climb {
+            ("climb", c.retail_context())
         } else if self.flight.is_some() || self.loco.airborne() {
             ("air", "HumanInAir")
         } else if self.loco.on_beam() {

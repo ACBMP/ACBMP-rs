@@ -17,7 +17,10 @@ sh tools/retail/restart.sh          # game + idle bot, Private Match, Escort on 
 sh tools/retail/allmoves.sh walk run sprint climb eject   # 2 takes each (N=3 for more)
 tools/trace-ours.sh $W/ours walk run sprint climb eject  # ours, same spots and inputs
 (cd $W && python3 $OLDPWD/tools/retail/cmp.py sprint)    # retail/<move>-N.csv vs ours/<move>.csv
+tools/tracecmp.py --min-seg 2 $W/retail/eject-1.csv $W/ours/eject.csv  # state table: each context's start/duration
 ```
+
+Needs `cargo build --release -p acb-trace` (retail_move.py runs `target/release/acb-trace`).
 
 A match is two 4.3 min Escort rounds; `allmoves.sh` stops with "menu: match
 over" and the bot can't relaunch from the lobby, so run `restart.sh` again.
@@ -25,7 +28,7 @@ Finished takes are skipped on the next run.
 
 | File | What |
 |---|---|
-| `retail_move.py` | One take: teleport to the start (CharacterController proxy), face the yaw, play the script with the stick steered against the live camera yaw, sample the entity at 60 Hz into the tracecmp CSV. Rejects takes that start off the spot, off the yaw or with a jump in position. `--shot T:PATH` screenshots at script time T. |
+| `retail_move.py` | One take: teleport to the start (CharacterController proxy), face the yaw, play the script with the stick steered against the live camera yaw, record it with `acb-trace record --entity` (60 Hz, fills `retail_state`; t = 0 is 0.25 s before the first input). Rejects takes that start off the spot, off the yaw or with a jump in position. `--trace ''` records positions only (the old Python sampler). `--shot T:PATH` screenshots at script time T. |
 | `mem.py` | `/proc/<pid>/mem` reader; module base from `/proc/<pid>/maps` (ACBMP.exe is DYNAMICBASE). |
 | `findcam.py ENTITY` | Finds the camera matrix (heap scan near the player, roll-free, 1.2-4 m above). |
 | `allmoves.sh MOVE...` | Takes with retries; gets back into play from the profile screen. |
